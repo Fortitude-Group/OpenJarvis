@@ -98,15 +98,15 @@ function Start-HudServer([string]$name, [string]$logName, [int]$port, [string]$h
       return $true
     }
     # Stop the supervisor first, or it would start a second copy.
-    Get-Supervisors $logName | ForEach-Object { & taskkill.exe /PID $_.ProcessId /T /F 2>&1 | Out-Null }
-    & taskkill.exe /PID $owner.ProcessId /T /F 2>&1 | Out-Null
+    Get-Supervisors $logName | ForEach-Object { cmd /c "taskkill /PID $($_.ProcessId) /T /F >nul 2>&1" }
+    cmd /c "taskkill /PID $($owner.ProcessId) /T /F >nul 2>&1"
     if (-not (Wait-Until { -not (Get-PortOwner $port) } 15)) {
       Say 'FAIL' ("{0}: could not free port {1}" -f $name, $port) Red
       return $false
     }
   }
   # A supervisor left behind by a server that died goes before a fresh start.
-  Get-Supervisors $logName | ForEach-Object { & taskkill.exe /PID $_.ProcessId /T /F 2>&1 | Out-Null }
+  Get-Supervisors $logName | ForEach-Object { cmd /c "taskkill /PID $($_.ProcessId) /T /F >nul 2>&1" }
   Say '..' ("starting {0} on :{1}" -f $name, $port) Yellow
   if ($supervised) {
     $line = '"{0}" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{1}" -Name {2} -Command "{3}"' -f `

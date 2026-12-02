@@ -10,6 +10,7 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from openjarvis.server import mission_control_routes
 from openjarvis.server.act_routes import router as act_router
 from openjarvis.server.analytics_routes import router as analytics_router
 from openjarvis.server.api_routes import include_all_routes
@@ -320,6 +321,10 @@ def create_app(
     app.include_router(act_router)
     app.include_router(lights_router)
     app.include_router(hud_router)
+    app.include_router(mission_control_routes.router)
+    # Caches the Notion client and gives /v1/hud/settings the board's project
+    # names. Makes no network call until the first request.
+    mission_control_routes.install(app)
     include_all_routes(app)
 
     # Restore SendBlue channel bindings from database on startup
