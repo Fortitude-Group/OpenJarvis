@@ -118,3 +118,57 @@ describe('control_lights through the registry', () => {
     expect(await down.JarvisLights.run('x', '{}')).toBe("I couldn't reach the lights, sir.");
   });
 });
+
+describe('JarvisTools.clock', () => {
+  // Wednesday 2 December 2026, local time.
+  const at = (h: number, m: number) => new Date(2026, 11, 2, h, m);
+  const clock = () => tools().clock;
+
+  it('spots plain time and date questions', () => {
+    const c = clock();
+    for (const q of ['What time is it?', "what's the time", 'Jarvis, tell me the time', 'time is it now'])
+      expect(c.kind(q)).toBe('time');
+    for (const q of ["What's the date today?", 'what is the date', "what's today's date"])
+      expect(c.kind(q)).toBe('date');
+    for (const q of ['What day is it?', 'which day is it today', 'what day is today'])
+      expect(c.kind(q)).toBe('day');
+  });
+
+  it('leaves other questions with the model', () => {
+    const c = clock();
+    for (const q of [
+      'What time is the meeting?',
+      "what's the time in Tokyo",
+      'what day is the launch',
+      'set a timer',
+      "what's waiting on me?",
+    ])
+      expect(c.kind(q)).toBeNull();
+  });
+
+  it('says the time the way a person would', () => {
+    const c = clock();
+    expect(c.spokenTime(at(13, 50))).toBe('ten to two in the afternoon');
+    expect(c.spokenTime(at(9, 0))).toBe("nine o'clock in the morning");
+    expect(c.spokenTime(at(14, 15))).toBe('quarter past two in the afternoon');
+    expect(c.spokenTime(at(19, 30))).toBe('half past seven in the evening');
+    expect(c.spokenTime(at(10, 45))).toBe('quarter to eleven in the morning');
+    expect(c.spokenTime(at(8, 7))).toBe('seven minutes past eight in the morning');
+    expect(c.spokenTime(at(16, 38))).toBe('twenty-two minutes to five in the afternoon');
+    expect(c.spokenTime(at(12, 0))).toBe('midday');
+    expect(c.spokenTime(at(0, 0))).toBe('midnight');
+    expect(c.spokenTime(at(23, 55))).toBe('five to midnight');
+    expect(c.spokenTime(at(11, 35))).toBe('twenty-five to twelve in the morning');
+    expect(c.spokenTime(at(0, 20))).toBe('twenty past midnight');
+  });
+
+  it('answers in one sentence', () => {
+    const c = clock();
+    expect(c.answer('What time is it?', at(13, 50))).toBe("It's ten to two in the afternoon, sir.");
+    expect(c.answer("What's the date?", at(13, 50))).toBe(
+      "It's Wednesday the second of December, twenty twenty-six, sir.",
+    );
+    expect(c.answer('What day is it?', at(13, 50))).toBe("It's Wednesday, sir. The second of December.");
+    expect(c.answer('What time is the meeting?', at(13, 50))).toBeNull();
+  });
+});

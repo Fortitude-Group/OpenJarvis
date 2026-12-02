@@ -654,6 +654,14 @@ const MC_RULES = "You look after Rob's Mission Control board with the mc_ tools.
   + "No lists, IDs, URLs or markdown: you are being heard, not read.";
 function mcSystem(){ return (PERSONA || SYSTEM)+'\n\n'+MC_RULES+'\n\n'+LIGHTS_HINT; }
 
+// The model has no clock. Every turn's system message gets the local date and
+// time as of that turn, so "what time is it?" is answered, not guessed.
+function clockLine(d=new Date()){
+  const day=d.toLocaleDateString('en-GB',{weekday:'long', day:'numeric', month:'long', year:'numeric'});
+  const time=d.toLocaleTimeString('en-GB',{hour:'2-digit', minute:'2-digit', timeZoneName:'short'});
+  return '\n\nRight now it is '+day+', '+time+'. Use this for anything about the date or time; never guess it.';
+}
+
 // Speak a ready-made sentence as this turn's reply (writes, confirmations).
 function sayNow(out, said){
   out.acc+=(out.acc?' ':'')+said; feedTTS((out.acc===said?'':' ')+said);
@@ -680,12 +688,20 @@ async function ask(text){
     }
   }
   messages.push({role:'user',content:text});
-  const mc = !!(T && window.JarvisMissionControl && T.route(text, PROJECT_NAMES)==='mc');
+  // "What time is it?" and friends: answered from the clock, no model, no wait.
+  const said = T && T.clock && T.clock.answer(text);
+  if(said){
+    sayNow(out, said);
+    messages.push({role:'assistant',content:out.acc}); subEl.innerHTML=esc(out.acc); endTTS();
+    return;
+  }
+  const mc =!!(T && window.JarvisMissionControl && T.route(text, PROJECT_NAMES)==='mc');
   const model = mc ? TOOL_MODEL : MODEL;
   const tools = !T ? [] : mc ? T.declarations([...JarvisMissionControl.names, 'control_lights'])
                              : T.declarations(['control_lights']);
   // Tool turns send the persona, the board rules and only the last six exchanges.
-  const turnMsgs = mc ? [{role:'system',content:mcSystem()}, ...messages.slice(1).slice(-12)] : messages;
+  const turnMsgs = mc ? [{role:'system',content:mcSystem()+clockLine()}, ...messages.slice(1).slice(-12)]
+                     : [{...messages[0], content:messages[0].content+clockLine()}, ...messages.slice(1)];
   markTurn('chat', model);
   const myAbort = currentChatAbort = new AbortController();   // this turn's controller
   let calls=[];
