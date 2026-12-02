@@ -114,3 +114,38 @@ def test_settings_never_fails_on_a_broken_provider_or_engine():
     assert r.json()["project_names"] == []
     assert r.json()["cloud_models"] == []
     assert _client().get("/v1/hud/settings").json()["project_names"] == []
+
+
+def test_recent_latency_returns_newest_last_and_skips_bad_lines():
+    client = _client()
+    for ms in (900, 1200, 1500):
+        steps = {"transcript_to_first_byte": ms}
+        client.post("/v1/hud/latency", json={**RECORD, "kind": "chat", "steps": steps})
+    with hud_routes.LATENCY_LOG.open("a", encoding="utf-8") as f:
+        f.write("not json\n")
+    body = client.get("/v1/hud/latency?limit=2").json()
+    ttft = [r["steps"]["transcript_to_first_byte"] for r in body["records"]]
+    assert ttft == [1200, 1500]
+
+
+def test_recent_latency_is_empty_without_a_log():
+    assert _client().get("/v1/hud/latency").json() == {"records": []}
+
+
+def test_gpu_reports_the_reading(monkeypatch):
+    reading = {
+        "name": "RTX",
+        "util": 37,
+        "mem_used_mb": 5120,
+        "mem_total_mb": 12288,
+        "temp_c": 54,
+        "power_w": 88.5,
+        "power_limit_w": 350.0,
+    }
+    monkeypatch.setattr(hud_routes, "gpu_reading", lambda: dict(reading))
+    assert _client().get("/v1/hud/gpu").json() == {"ok": True, **reading}
+
+
+def test_gpu_says_so_when_there_is_no_nvidia_card(monkeypatch):
+    monkeypatch.setattr(hud_routes, "gpu_reading", lambda: None)
+    assert _client().get("/v1/hud/gpu").json() == {"ok": False}

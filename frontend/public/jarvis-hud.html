@@ -145,15 +145,20 @@
   <div class="h">SESSION</div>
   <div class="sec">
     <div class="row"><span class="k">Uptime</span><span class="v" id="s-up">00:00</span></div>
-    <div class="row"><span class="k">Queries</span><span class="v" id="s-req">0</span></div>
+    <div class="row"><span class="k">Turns</span><span class="v" id="s-req">0</span></div>
     <div class="row"><span class="k">Tokens</span><span class="v" id="s-tok">0</span></div>
-    <div class="row"><span class="k">Tok/s</span><span class="v" id="s-tps">0.0</span></div>
-    <div class="row"><span class="k">Energy</span><span class="v" id="s-nrg">0 J</span></div>
+    <div class="row"><span class="k">Median TTFT</span><span class="v" id="s-attft">—</span></div>
+    <div class="row"><span class="k">Median tok/s</span><span class="v" id="s-tps">—</span></div>
   </div>
-  <div class="h">TELEMETRY</div>
-  <div class="spk"><div class="lab"><span>GPU Load</span><span class="v" id="s-gpuu">0%</span></div><canvas class="sl" id="sl-gpu" width="232" height="26"></canvas></div>
-  <div class="spk"><div class="lab"><span>Power</span><span class="v" id="s-pwr">0 W</span></div><canvas class="sl" id="sl-pwr" width="232" height="26"></canvas></div>
-  <div class="spk"><div class="lab"><span>Signal</span><span class="v" id="s-sig">0%</span></div><canvas class="sl" id="sl-sig" width="232" height="26"></canvas></div>
+  <div class="h">INFERENCE · LAST 24 TURNS</div>
+  <div class="spk"><div class="lab"><span>TTFT</span><span class="v" id="b-ttft-v">—</span></div><canvas class="sl" id="b-ttft" width="232" height="26"></canvas></div>
+  <div class="spk"><div class="lab"><span>Tok/s</span><span class="v" id="b-tps-v">—</span></div><canvas class="sl" id="b-tps" width="232" height="26"></canvas></div>
+  <div class="spk"><div class="lab"><span>Voice (to first audio)</span><span class="v" id="b-voice-v">—</span></div><canvas class="sl" id="b-voice" width="232" height="26"></canvas></div>
+  <div class="h">GPU · LIVE</div>
+  <div class="spk"><div class="lab"><span>Load</span><span class="v" id="s-gpuu">—</span></div><canvas class="sl" id="sl-gpu" width="232" height="26"></canvas></div>
+  <div class="spk"><div class="lab"><span>VRAM</span><span class="v" id="s-vram">—</span></div><canvas class="sl" id="sl-vram" width="232" height="26"></canvas></div>
+  <div class="spk"><div class="lab"><span>Power</span><span class="v" id="s-pwr">—</span></div><canvas class="sl" id="sl-pwr" width="232" height="26"></canvas></div>
+  <div class="h">AUDIO</div>
   <canvas id="osc" width="232" height="34"></canvas>
 </div>
 
@@ -601,14 +606,28 @@ let turn=null;
 const BUDGET={read:1500, write:1000, wake:300};
 function markTurn(kind, model){ turn={kind, model, t0:performance.now(), steps:{}}; }
 function stepMark(name, ms){ if(turn) turn.steps[name]=Math.round(ms); }
-function sendLatency(){
-  if(!turn) return; const T=turn; turn=null;
+// A turn's record goes out once it has BOTH its first audio and the end of its
+// text stream, so it carries tok/s as well as the latencies. A turn that never
+// gets audio (voice off, TTS down) still goes out 15 s after its stream ends.
+function sendLatency(){ if(turn){ turn.audio=true; flushTurn(); } }
+function finishTurn(out){
+  const T=turn; if(!T || T.done) return;
+  if(out && out.tokens){
+    T.steps.tokens=out.tokens;
+    if(out.genMs>250) T.steps.tok_s=+(out.tokens/(out.genMs/1000)).toFixed(1);
+  }
+  T.done=true; flushTurn();
+  setTimeout(()=>{ if(turn===T){ T.audio=true; flushTurn(); } }, 15000);
+}
+function flushTurn(){
+  if(!turn || !turn.done || !turn.audio) return;
+  const T=turn; turn=null;
   const budget=BUDGET[T.kind]??null;
-  const key=T.kind==='wake' ? 'wake_to_listening' : 'transcript_to_first_audio';
-  const over=budget!=null && (T.steps[key]??0)>budget;
+  const over=budget!=null && (T.steps.transcript_to_first_audio??0)>budget;
   fetch(API+'/v1/hud/latency',{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({kind:T.kind, steps:T.steps, budget_ms:budget, over, model:T.model||''}),
     signal:AbortSignal.timeout(5000)}).catch(()=>{});
+  if(window.HudStats) HudStats.add(T.steps);
 }
 // One streamed call to /v1/chat/completions. Text goes to the caption and TTS
 // as it arrives; tool calls are collected. Throws on HTTP or network failure.
@@ -622,6 +641,8 @@ async function streamChat(model, msgs, tools, abort, out){
   });
   if(!r.ok) throw new Error(r.status);
   const reader=r.body.getReader(), dec=new TextDecoder(); let buf='', text='';
+  // Ollama streams one token per chunk; cloud chunks hold several, so estimate (chars/4).
+  const local=!CLOUD_MODELS.includes(model); let sFirst=0, sLast=0;
   for(;;){
     const {done,value}=await reader.read(); if(done) break;
     buf+=dec.decode(value,{stream:true});
@@ -635,6 +656,8 @@ async function streamChat(model, msgs, tools, abort, out){
         if(c){
           if(!out.firstTok){ out.firstTok=performance.now(); $('lat').textContent=Math.round(out.firstTok-t0)+'ms';
             stepMark('transcript_to_first_byte', out.firstTok-t0); }
+          const now=performance.now(); if(!sFirst) sFirst=now; sLast=now;
+          out.tokens += local ? 1 : Math.max(1, Math.round(c.length/4));
           const sep=(out.acc && !text) ? ' ' : '';
           text+=c; out.acc+=sep+c; ntok++; feedTTS(sep+c);
           subEl.innerHTML=esc(out.acc)+'<span class="caret"></span>';
@@ -643,6 +666,7 @@ async function streamChat(model, msgs, tools, abort, out){
       }catch{}
     }
   }
+  if(sFirst) out.genMs += sLast - sFirst;
   return {text, calls: calls ? calls.calls() : []};
 }
 
@@ -667,12 +691,17 @@ function sayNow(out, said){
   out.acc+=(out.acc?' ':'')+said; feedTTS((out.acc===said?'':' ')+said);
 }
 
+let askSeq=0, curOut=null;
 async function ask(text){
+  const id=++askSeq;
+  try{ await askTurn(text); } finally { if(id===askSeq) finishTurn(curOut); }
+}
+async function askTurn(text){
   if(!text.trim()) return;
   stopTTS();                       // interrupt any current speech/stream before a new turn
   $('q').value=''; $('send').disabled=true;
   const T=window.JarvisTools;
-  const out={acc:'', firstTok:0}; t0=performance.now(); ntok=0;
+  const out=curOut={acc:'', firstTok:0, tokens:0, genMs:0}; t0=performance.now(); ntok=0;
   const subEl=$('subtitle');
   setState(ST.THINKING); sub(''); resetTTS();
   // A held write (answer an ask, kill a project) waits for this yes or no.
@@ -930,68 +959,127 @@ fetch(API+'/v1/speech/tts',{method:'POST',headers:{'Content-Type':'application/j
   $('s-os').textContent  = (navigator.userAgentData&&navigator.userAgentData.platform)
                            || (/Win/i.test(navigator.platform)?'Windows':(navigator.platform||'host'));
 
-  // ---- live telemetry numbers ----
-  let curGpu=0, curPwr=0;
+  // ---- session + per-turn inference stats (all measured by this page) ----
   const fmtDur=ms=>{ let s=Math.floor(ms/1000); const h=Math.floor(s/3600); s-=h*3600;
     const m=Math.floor(s/60); s-=m*60;
     return (h?String(h).padStart(2,'0')+':':'')+String(m).padStart(2,'0')+':'+String(s).padStart(2,'0'); };
-  async function poll(){
-    try{
-      const [s,e]=await Promise.all([
-        fetch(API+'/v1/telemetry/stats').then(r=>r.json()).catch(()=>({})),
-        fetch(API+'/v1/telemetry/energy').then(r=>r.json()).catch(()=>({})),
-      ]);
-      if(typeof s.avg_gpu_utilization_pct==='number') curGpu=s.avg_gpu_utilization_pct;
-      if(typeof e.avg_power_w==='number') curPwr=e.avg_power_w;
-      if(s.total_requests!=null) $('s-req').textContent=s.total_requests;
-      if(s.total_tokens!=null)   $('s-tok').textContent=s.total_tokens;
-      if(s.avg_throughput_tok_per_sec!=null) $('s-tps').textContent=(+s.avg_throughput_tok_per_sec).toFixed(1);
-      if(s.total_energy_joules!=null) $('s-nrg').textContent=Math.round(s.total_energy_joules)+' J';
-      $('s-gpuu').textContent=Math.round(curGpu)+'%';
-      $('s-pwr').textContent =Math.round(curPwr)+' W';
-    }catch{}
-  }
-  setInterval(poll,1500); poll();
   setInterval(()=>{ $('s-up').textContent=fmtDur(performance.now()-T0); },1000);
 
-  // ---- animated sparklines + oscilloscope ----
-  const HM=150, H={gpu:[],pwr:[],sig:[]};
-  function spark(id,arr,val,max,col){
-    arr.push(val); if(arr.length>HM) arr.shift();
+  const NT=24, TURNS=[];            // {ttft, tps, voice} per turn, oldest first
+  let sessTurns=0, sessTokens=0;
+  const median=a=>{ const v=a.filter(x=>x>0).sort((p,q)=>p-q); return v.length ? v[Math.floor(v.length/2)] : null; };
+  const fmtMs=ms=>ms==null ? '—' : ms<1000 ? Math.round(ms)+' ms' : (ms/1000).toFixed(ms<10000?2:1)+' s';
+  // Colour by how it feels: green good, cyan fine, amber slow.
+  const GOOD='#4dffb0', OK='#39d8ff', SLOW='#ffb43a';
+  const tone={
+    ttft: v=>v<700?GOOD:v<1500?OK:SLOW,
+    voice:v=>v<1500?GOOD:v<3000?OK:SLOW,
+    tps:  v=>v>=40?GOOD:v>=15?OK:SLOW,
+  };
+  function bars(id,key,fmt){
+    const cv=$(id); if(!cv) return; const x=cv.getContext('2d'), w=cv.width, h=cv.height;
+    x.clearRect(0,0,w,h);
+    x.strokeStyle='rgba(57,216,255,.12)'; x.lineWidth=1; x.beginPath(); x.moveTo(0,h-0.5); x.lineTo(w,h-0.5); x.stroke();
+    // Scale to 3x the median so one cold start doesn't flatten the rest; a
+    // clipped bar runs full height with a bright cap.
+    const vals=TURNS.map(t=>t[key]), pos=vals.filter(v=>v>0);
+    const max=Math.max(1, Math.min(Math.max(...pos,1), 3*(median(pos)||1)));
+    const slot=w/NT, bw=Math.max(2,slot-3), off=NT-vals.length;
+    vals.forEach((v,i)=>{
+      if(!(v>0)) return;
+      const bh=Math.max(2,v/max*(h-3)), col=tone[key](v), last=i===vals.length-1;
+      x.globalAlpha=last?1:0.55; x.fillStyle=col; x.shadowColor=col; x.shadowBlur=last?6:0;
+      x.fillRect((off+i)*slot+1, h-1-Math.min(bh,h-3), bw, Math.min(bh,h-3));
+      if(v>max){ x.globalAlpha=1; x.fillStyle='#fff'; x.fillRect((off+i)*slot+1, 1, bw, 2); }
+    });
+    x.globalAlpha=1; x.shadowBlur=0;
+    const latest=[...vals].reverse().find(v=>v>0);
+    $(id+'-v').textContent = latest==null ? '—' : fmt(latest);
+    if(latest!=null) $(id+'-v').style.color=tone[key](latest);
+  }
+  function render(){
+    bars('b-ttft','ttft',fmtMs);
+    bars('b-tps','tps',v=>v.toFixed(1));
+    bars('b-voice','voice',fmtMs);
+    $('s-req').textContent=sessTurns;
+    $('s-tok').textContent=sessTokens.toLocaleString('en-GB');
+    $('s-attft').textContent=fmtMs(median(TURNS.map(t=>t.ttft)));
+    const mt=median(TURNS.map(t=>t.tps)); $('s-tps').textContent=mt==null?'—':mt.toFixed(1);
+  }
+  window.HudStats={
+    // One finished turn. Called when its latency record goes out.
+    add(steps){
+      TURNS.push({ttft:steps.transcript_to_first_byte, tps:steps.tok_s, voice:steps.transcript_to_first_audio});
+      if(TURNS.length>NT) TURNS.shift();
+      sessTurns++; sessTokens+=steps.tokens||0; render();
+    },
+  };
+  // Seed the charts with the last turns from the latency log, so they aren't empty on load.
+  fetch(API+'/v1/hud/latency?limit='+NT).then(r=>r.json()).then(d=>{
+    const seed=(d.records||[]).filter(r=>r.kind!=='wake').map(r=>({
+      ttft:r.steps?.transcript_to_first_byte, tps:r.steps?.tok_s, voice:r.steps?.transcript_to_first_audio}));
+    TURNS.unshift(...seed.slice(-(NT-TURNS.length))); render();
+  }).catch(()=>{});
+  render();
+
+  // ---- live GPU (NVML via the backend, once a second) ----
+  const HM=120, H={gpu:[],vram:[],pwr:[]};
+  let g=null;
+  async function gpuPoll(){
+    try{
+      const d=await fetch(API+'/v1/hud/gpu',{signal:AbortSignal.timeout(2000)}).then(r=>r.json());
+      if(!d.ok){ g=null; return; }
+      g=d;
+      if(d.name) $('s-gpu').textContent=d.name.replace(/^NVIDIA\s+(?=GeForce)/i,'');
+      $('s-gpuu').textContent=d.util+'% · '+d.temp_c+'°C';
+      $('s-vram').textContent=(d.mem_used_mb/1024).toFixed(1)+' / '+(d.mem_total_mb/1024).toFixed(1)+' GB';
+      $('s-pwr').textContent=Math.round(d.power_w)+(d.power_limit_w?' / '+Math.round(d.power_limit_w):'')+' W';
+    }catch{ g=null; }
+    const push=(a,v)=>{ a.push(v); if(a.length>HM) a.shift(); };
+    push(H.gpu, g?g.util:0);
+    push(H.vram, g?g.mem_used_mb/g.mem_total_mb*100:0);
+    push(H.pwr, g?g.power_w/(g.power_limit_w||350)*100:0);
+    if(!g){ $('s-gpuu').textContent='—'; $('s-vram').textContent='—'; $('s-pwr').textContent='—'; }
+    spark('sl-gpu',H.gpu,'#39d8ff'); spark('sl-vram',H.vram,'#b78cff'); spark('sl-pwr',H.pwr,'#ffb43a');
+  }
+  function spark(id,arr,col){                // arr is 0..100
     const cv=$(id); if(!cv) return; const x=cv.getContext('2d'), w=cv.width, h=cv.height;
     x.clearRect(0,0,w,h);
     x.strokeStyle='rgba(57,216,255,.12)'; x.lineWidth=1;
     x.beginPath(); x.moveTo(0,h-1); x.lineTo(w,h-1); x.stroke();
+    const n=arr.length; if(!n) return;
+    const pt=i=>[(i+HM-n)/(HM-1)*w, h-2-Math.max(0,Math.min(arr[i],100))/100*(h-3)];
+    x.beginPath(); x.moveTo(pt(0)[0],h-1);
+    for(let i=0;i<n;i++) x.lineTo(...pt(i));
+    x.lineTo(pt(n-1)[0],h-1); x.closePath();
+    x.fillStyle=col+'22'; x.fill();
     x.strokeStyle=col; x.lineWidth=1.4; x.shadowColor=col; x.shadowBlur=5; x.beginPath();
-    const n=arr.length;
-    for(let i=0;i<n;i++){ const px=(i/(HM-1))*w, py=h-2-Math.max(0,Math.min(arr[i],max))/max*(h-3);
-      i?x.lineTo(px,py):x.moveTo(px,py); }
+    for(let i=0;i<n;i++){ const [px,py]=pt(i); i?x.lineTo(px,py):x.moveTo(px,py); }
     x.stroke();
-    if(n){ const lx=((n-1)/(HM-1))*w, ly=h-2-Math.max(0,Math.min(arr[n-1],max))/max*(h-3);
-      x.fillStyle=col; x.beginPath(); x.arc(lx,ly,1.7,0,7); x.fill(); }
+    const [lx,ly]=pt(n-1); x.fillStyle=col; x.beginPath(); x.arc(lx,ly,1.7,0,7); x.fill();
     x.shadowBlur=0;
   }
-  let ot=0;
+  setInterval(gpuPoll,1000); gpuPoll();
+
+  // ---- audio: the real waveform of Jarvis's voice or your mic, flat when quiet ----
+  let wave=null;
   function osc(){
     const cv=$('osc'); if(!cv) return; const x=cv.getContext('2d'), w=cv.width, h=cv.height;
     x.clearRect(0,0,w,h);
-    x.strokeStyle='rgba(57,216,255,.65)'; x.lineWidth=1.3; x.shadowColor='#39d8ff'; x.shadowBlur=5;
-    x.beginPath();
-    const amp=0.15+0.16*level;
-    for(let i=0;i<=w;i+=2){ const p=i*0.06;
-      const y=h/2 + Math.sin(p-ot*3.0)*h*amp*(0.55+0.45*Math.sin(ot*1.2+i*0.018))
-                  + Math.sin(p*2.6-ot*5.0)*h*0.07;
-      i?x.lineTo(i,y):x.moveTo(i,y); }
+    const src = (recording && typeof micAnalyser!=='undefined' && micAnalyser) || analyser;
+    const live = !!src && (recording || speaking || state===ST.SPEAKING);
+    x.strokeStyle=live?'rgba(57,216,255,.85)':'rgba(57,216,255,.3)'; x.lineWidth=1.3;
+    x.shadowColor='#39d8ff'; x.shadowBlur=live?5:0; x.beginPath();
+    if(live){
+      if(!wave || wave.length!==src.fftSize) wave=new Uint8Array(src.fftSize);
+      src.getByteTimeDomainData(wave);
+      const step=wave.length/w;
+      for(let i=0;i<=w;i+=2){ const v=(wave[Math.floor(i*step)]-128)/128;
+        const y=h/2 - v*(h/2-2)*1.6; i?x.lineTo(i,y):x.moveTo(i,y); }
+    }else{ x.moveTo(0,h/2); x.lineTo(w,h/2); }
     x.stroke(); x.shadowBlur=0;
   }
-  (function loop(){ ot+=0.016;
-    spark('sl-gpu',H.gpu,curGpu,100,'#39d8ff');
-    spark('sl-pwr',H.pwr,curPwr,360,'#ffb43a');
-    const sig=Math.min(100,level*120); $('s-sig').textContent=Math.round(sig)+'%';
-    spark('sl-sig',H.sig,sig,100,'#4dffb0');
-    osc();
-    requestAnimationFrame(loop);
-  })();
+  (function loop(){ osc(); requestAnimationFrame(loop); })();
 })();
 
 //=================================================================

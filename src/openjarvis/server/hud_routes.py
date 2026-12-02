@@ -2,6 +2,8 @@
 
     GET  /v1/hud/settings  -> {tool_model, cloud_models, project_names}
     POST /v1/hud/latency   one latency record per voice turn -> 204
+    GET  /v1/hud/latency   the last N records, oldest first (the HUD's charts)
+    GET  /v1/hud/gpu       live NVIDIA load, VRAM, temperature and power
 
 The latency log is %LOCALAPPDATA%\\jarvis-hud\\logs\\latency.jsonl, one JSON
 object per line, so every budget row in the spec can be measured and reported
@@ -73,6 +75,56 @@ def _project_names(request: Request) -> List[str]:
         return []
 
 
+def _recent(limit: int) -> List[dict]:
+    try:
+        lines = LATENCY_LOG.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    out: List[dict] = []
+    for line in reversed(lines):
+        try:
+            out.append(json.loads(line))
+        except ValueError:
+            continue
+        if len(out) >= limit:
+            break
+    return out[::-1]
+
+
+_nvml_handle = None
+
+
+def gpu_reading() -> Optional[dict]:
+    """One NVML reading of GPU 0, or None when there's no NVIDIA card."""
+    global _nvml_handle
+    try:
+        import pynvml
+
+        if _nvml_handle is None:
+            pynvml.nvmlInit()
+            _nvml_handle = pynvml.nvmlDeviceGetHandleByIndex(0)
+        h = _nvml_handle
+        mem = pynvml.nvmlDeviceGetMemoryInfo(h)
+        name = pynvml.nvmlDeviceGetName(h)
+        try:
+            limit = pynvml.nvmlDeviceGetPowerManagementLimit(h) / 1000
+        except pynvml.NVMLError:
+            limit = None
+        return {
+            "name": name.decode() if isinstance(name, bytes) else name,
+            "util": pynvml.nvmlDeviceGetUtilizationRates(h).gpu,
+            "mem_used_mb": mem.used // 2**20,
+            "mem_total_mb": mem.total // 2**20,
+            "temp_c": pynvml.nvmlDeviceGetTemperature(h, pynvml.NVML_TEMPERATURE_GPU),
+            "power_w": round(pynvml.nvmlDeviceGetPowerUsage(h) / 1000, 1),
+            "power_limit_w": limit,
+        }
+    except Exception as e:  # no driver, no card, no pynvml: the HUD hides the row
+        log.debug("no GPU reading: %s", e)
+        _nvml_handle = None
+        return None
+
+
 def _append(record: dict) -> None:
     LATENCY_LOG.parent.mkdir(parents=True, exist_ok=True)
     with LATENCY_LOG.open("a", encoding="utf-8") as f:
@@ -109,3 +161,17 @@ async def hud_latency(record: LatencyRecord, request: Request) -> Response:
     if record.over:
         log.warning("HUD %s turn over budget: %s", record.kind, record.steps)
     return Response(status_code=204)
+
+
+@router.get("/v1/hud/latency")
+async def hud_latency_recent(request: Request, limit: int = 30) -> dict:
+    require_local_client(request, body=False)
+    limit = max(1, min(limit, 200))
+    return {"records": await run_in_threadpool(_recent, limit)}
+
+
+@router.get("/v1/hud/gpu")
+async def hud_gpu(request: Request) -> dict:
+    require_local_client(request, body=False)
+    reading = await run_in_threadpool(gpu_reading)
+    return {"ok": True, **reading} if reading else {"ok": False}
