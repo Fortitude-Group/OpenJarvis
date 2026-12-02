@@ -84,5 +84,77 @@
     return 'chat';
   }
 
-  window.JarvisTools = { register, get, declarations, collector, route };
+  // Spoken confirmation (research R6): a write whose confirm() is non-null is
+  // held here, not run. Rob's next transcript decides: yes runs it with
+  // ctx.confirmed = true, no drops it, anything else drops it and is handled
+  // as a fresh turn. A held action expires after 20 seconds. Only a write the
+  // user's own turn produced can be held, never anything from a read result.
+  const YES = /^(yes|yeah|yep|go ahead|do it|send it|confirm(ed)?|please do)\b/i;
+  const NO = /^(no|nope|cancel|don't|stop|leave it)\b/i;
+  const HOLD_MS = 20000;
+
+  const pending = (() => {
+    let held = null;
+    let timer = null;
+
+    function clear() {
+      held = null;
+      if (timer) clearTimeout(timer);
+      timer = null;
+    }
+
+    function active() {
+      if (held && Date.now() >= held.expires) clear();
+      return held !== null;
+    }
+
+    // ctx: { utterance, api, source }. source 'read' is refused outright.
+    function hold(def, args, ctx) {
+      const c = ctx || {};
+      if (!def || def.kind !== 'write' || typeof def.run !== 'function' || c.source === 'read') {
+        return false;
+      }
+      clear();
+      const ask = typeof def.confirm === 'function' ? def.confirm(args) : null;
+      held = {
+        def,
+        args,
+        utterance: String(c.utterance || ''),
+        api: String(c.api || ''),
+        prompt: (ask && ask.prompt) || '',
+        expires: Date.now() + HOLD_MS,
+      };
+      timer = setTimeout(clear, HOLD_MS);
+      return true;
+    }
+
+    // Resolves to { handled: true, confirmed, message, result? } when the
+    // transcript answered the held action, or { handled: false, transcript }
+    // when it should go through ask() as a normal turn.
+    async function check(transcript) {
+      const said = String(transcript || '').trim();
+      if (!active()) return { handled: false, transcript: said };
+      const p = held;
+      clear();
+      const words = said.replace(/’/g, "'");
+      if (YES.test(words)) {
+        let result;
+        try {
+          result = await p.def.run(p.api, p.args, { utterance: p.utterance, confirmed: true });
+        } catch {
+          result = null;
+        }
+        if (!result || typeof result.message !== 'string') {
+          result = { ok: false, message: "That didn't go through, sir." };
+        }
+        return { handled: true, confirmed: true, result, message: result.message };
+      }
+      if (NO.test(words)) return { handled: true, confirmed: false, message: 'Left as it was, sir.' };
+      return { handled: false, transcript: said };
+    }
+
+    return { hold, check, clear, active, prompt: () => (active() ? held.prompt : '') };
+  })();
+
+  window.JarvisTools = { register, get, declarations, collector, route, pending };
 })();
