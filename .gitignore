@@ -89,7 +89,9 @@ docs/superpowers/
 
 # Claude Code project instructions (per-developer)
 CLAUDE.md
-.claude/
+.claude/*
+# ...except the Spec Kit skills, which belong to the project
+!.claude/skills/
 
 # Tauri auto-generated schemas
 **/src-tauri/gen/schemas/
