@@ -717,6 +717,20 @@ def serve(
             "authenticated requests to your instance."
         )
 
+    import threading
+
     import uvicorn
 
+    def _warm_chat_imports() -> None:
+        # Every chat turn scores complexity, and that import pulls in
+        # openjarvis.learning (about 30 s cold). Load it now, in the
+        # background, so the first turn after a start doesn't pay for it.
+        try:
+            import openjarvis.learning.routing.complexity  # noqa: F401
+        except Exception:
+            logger.debug("complexity warm-up failed", exc_info=True)
+
+    threading.Thread(
+        target=_warm_chat_imports, name="warm-imports", daemon=True
+    ).start()
     uvicorn.run(app, host=bind_host, port=bind_port, log_level="info")

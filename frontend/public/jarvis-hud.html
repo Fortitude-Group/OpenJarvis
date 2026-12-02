@@ -472,6 +472,16 @@ function micUI(){
 //  • echoCancellation keeps his voice out of your recording; silence ends the turn.
 let micStream=null, micSource=null, micAnalyser=null, vadBuf=null, recorder=null, chunks=[], recording=false;
 let silenceTimer=null, sawSpeech=false, maxRecTimer=null;
+// CONVERSATION: after a spoken turn, Jarvis listens again once he has finished
+// talking, so you can carry on without the wake word. If you say nothing for
+// FOLLOW_MS the conversation ends and he goes back to waiting for "Hey Jarvis".
+const FOLLOW_MS=6000;
+let convo=false, followTimer=null, discardRec=false;
+function endConversation(){ convo=false; clearTimeout(followTimer); followTimer=null; }
+function afterReply(){
+  if(!convo || recording) return;
+  setTimeout(()=>{ if(convo && !recording && state===ST.IDLE) startRecording({followUp:true}); }, 350);
+}
 // STREAMING STT: the recording is transcribed WHILE you talk (live captions),
 // and again the instant you go quiet. By the time the pause is confirmed the
 // final text is already back, so the reply starts with no transcription wait.
@@ -512,10 +522,11 @@ function micRMS(){
   return Math.sqrt(s/vadBuf.length);
 }
 
-function toggleTalk(){ ensureCtx(); if(recording) stopRecording(); else startRecording(); }
+function toggleTalk(){ ensureCtx(); if(recording){ if(!sawSpeech){ discardRec=true; endConversation(); } stopRecording(); } else startRecording(); }
 
-async function startRecording(){
+async function startRecording(opts={}){
   if(recording) return;
+  convo=true; discardRec=false; clearTimeout(followTimer); followTimer=null;
   stopTTS();                                  // BARGE-IN: cut JARVIS off the moment you speak
   // autoGainControl OFF — it boosts silence and breaks pause detection.
   try{ micStream = micStream || await navigator.mediaDevices.getUserMedia(
@@ -528,7 +539,10 @@ async function startRecording(){
     micSource.connect(micAnalyser); vadBuf=new Uint8Array(micAnalyser.fftSize);
   }
   analyser=micAnalyser; audioData=new Uint8Array(micAnalyser.frequencyBinCount);  // reactor reacts to your voice
-  setState(ST.LISTENING); sub('listening…'); $('mic').classList.add('rec');
+  setState(ST.LISTENING); sub(opts.followUp ? 'go on, sir…' : 'listening…'); $('mic').classList.add('rec');
+  if(opts.followUp) followTimer=setTimeout(()=>{
+    if(recording && !sawSpeech){ discardRec=true; endConversation(); stopRecording(); }
+  }, FOLLOW_MS);
   chunks=[]; flushWaiters=[]; pre=null; liveBusy=false; lastLive=performance.now();
   recorder=new MediaRecorder(micStream);
   recorder.ondataavailable=e=>{
@@ -575,6 +589,7 @@ function monitorSilence(){
 async function onRecordingStop(){
   $('mic').classList.remove('rec'); detach();
   const blob=new Blob(chunks,{type:'audio/webm'});
+  if(discardRec){ discardRec=false; setState(ST.IDLE); sub(''); return; }
   if(blob.size<1800){ setState(ST.IDLE); sub(''); return; }   // too short to be speech
   setState(ST.THINKING);
   const early=pre; pre=null;
@@ -583,7 +598,7 @@ async function onRecordingStop(){
     // fall back to transcribing the whole clip if that failed or went stale.
     let raw = early && early.valid ? await early.text : null;
     if(raw===null){ sub('transcribing…'); raw=await sttChunks(chunks.length); }
-    const text=raw.trim().replace(/^\s*jarvis[\s,.:!-]*/i,''); // drop a leading "Jarvis,"
+    const text=raw.trim().replace(/^\s*(hey\s+)?jarvis[\s,.:!-]*/i,''); // drop a leading "Jarvis,"
     if(text){ sub('“'+text+'”'); ask(text); }
     else { setState(ST.IDLE); sub('(didn’t catch that, sir)'); setTimeout(()=>{ if(state===ST.IDLE && !recording) sub(''); },1800); }
   }catch(e){
@@ -604,7 +619,7 @@ let t0=0, ntok=0;
 // budget row in specs/001-jarvis-mission-control is measured, not guessed.
 let turn=null;
 const BUDGET={read:1500, write:1000, wake:300};
-function markTurn(kind, model){ turn={kind, model, t0:performance.now(), steps:{}}; }
+function markTurn(kind, model, said=''){ turn={kind, model, t0:performance.now(), steps:{}, said:String(said).slice(0,300), tools:[]}; }
 function stepMark(name, ms){ if(turn) turn.steps[name]=Math.round(ms); }
 // A turn's record goes out once it has BOTH its first audio and the end of its
 // text stream, so it carries tok/s as well as the latencies. A turn that never
@@ -616,6 +631,7 @@ function finishTurn(out){
     T.steps.tokens=out.tokens;
     if(out.genMs>250) T.steps.tok_s=+(out.tokens/(out.genMs/1000)).toFixed(1);
   }
+  if(out) T.reply=(out.acc||'').slice(0,400);
   T.done=true; flushTurn();
   setTimeout(()=>{ if(turn===T){ T.audio=true; flushTurn(); } }, 15000);
 }
@@ -625,7 +641,8 @@ function flushTurn(){
   const budget=BUDGET[T.kind]??null;
   const over=budget!=null && (T.steps.transcript_to_first_audio??0)>budget;
   fetch(API+'/v1/hud/latency',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({kind:T.kind, steps:T.steps, budget_ms:budget, over, model:T.model||''}),
+    body:JSON.stringify({kind:T.kind, steps:T.steps, budget_ms:budget, over, model:T.model||'',
+      said:T.said||'', reply:T.reply||'', tools:(T.tools||[]).slice(0,8)}),
     signal:AbortSignal.timeout(5000)}).catch(()=>{});
   if(window.HudStats) HudStats.add(T.steps);
 }
@@ -634,11 +651,17 @@ function flushTurn(){
 async function streamChat(model, msgs, tools, abort, out){
   const T=window.JarvisTools, calls=T ? T.collector() : null;
   const subEl=$('subtitle');
-  const r=await fetch(API+'/v1/chat/completions',{
-    method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({model,messages:msgs,stream:true,...(tools.length?{tools}:{})}),
-    signal:abort.signal
-  });
+  // Give up if the engine hasn't started answering in 45 s, so a stuck backend
+  // ends the turn with a spoken error instead of leaving THINKING up for good.
+  const stall=setTimeout(()=>{ out.timedOut=true; abort.abort(); }, 45000);
+  let r;
+  try{
+    r=await fetch(API+'/v1/chat/completions',{
+      method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({model,messages:msgs,stream:true,...(tools.length?{tools}:{})}),
+      signal:abort.signal
+    });
+  } finally { clearTimeout(stall); }
   if(!r.ok) throw new Error(r.status);
   const reader=r.body.getReader(), dec=new TextDecoder(); let buf='', text='';
   // Ollama streams one token per chunk; cloud chunks hold several, so estimate (chars/4).
@@ -693,7 +716,8 @@ function sayNow(out, said){
   out.acc+=(out.acc?' ':'')+said; feedTTS((out.acc===said?'':' ')+said);
 }
 
-let askSeq=0, curOut=null;
+let askSeq=0, curOut=null, lastMcAt=-Infinity;
+const MC_FOLLOW_MS=60000;
 async function ask(text){
   const id=++askSeq;
   try{ await askTurn(text); } finally { if(id===askSeq) finishTurn(curOut); }
@@ -708,7 +732,7 @@ async function askTurn(text){
   setState(ST.THINKING); sub(''); resetTTS();
   // A held write (answer an ask, kill a project) waits for this yes or no.
   if(T && T.pending && T.pending.active()){
-    markTurn('write', '');
+    markTurn('write', '', text);
     const res=await T.pending.check(text);
     if(res.handled){
       messages.push({role:'user',content:text});
@@ -726,26 +750,32 @@ async function askTurn(text){
     messages.push({role:'assistant',content:out.acc}); subEl.innerHTML=esc(out.acc); endTTS();
     return;
   }
-  const mc =!!(T && window.JarvisMissionControl && T.route(text, PROJECT_NAMES)==='mc');
+  // A reply to a board turn ("done", "the second one") has no board words of
+  // its own, so a turn within a minute of the last board turn stays on the board.
+  const mc = !!(T && window.JarvisMissionControl &&
+    (T.route(text, PROJECT_NAMES)==='mc' || performance.now()-lastMcAt < MC_FOLLOW_MS));
+  if(mc) lastMcAt=performance.now();
   const model = mc ? TOOL_MODEL : MODEL;
   const tools = !T ? [] : mc ? T.declarations([...JarvisMissionControl.names, 'control_lights'])
                              : T.declarations(['control_lights']);
   // Tool turns send the persona, the board rules and only the last six exchanges.
   const turnMsgs = mc ? [{role:'system',content:mcSystem()+clockLine()}, ...messages.slice(1).slice(-12)]
                      : [{...messages[0], content:messages[0].content+clockLine()}, ...messages.slice(1)];
-  markTurn('chat', model);
+  markTurn('chat', model, text);
   const myAbort = currentChatAbort = new AbortController();   // this turn's controller
   let calls=[];
   try{ ({calls}=await streamChat(model, turnMsgs, tools, myAbort, out)); }
   catch(e){
-    if(myAbort.signal.aborted) return;        // superseded by a newer turn (barge-in), bail quietly
-    if(!out.acc) sayNow(out, 'I could not reach the engine, sir.');
+    if(myAbort.signal.aborted && !out.timedOut) return;   // superseded by a newer turn (barge-in), bail quietly
+    console.warn('[hud] chat turn failed', out.timedOut ? 'timed out' : e);
+    if(!out.acc) sayNow(out, out.timedOut ? 'The engine didn\'t answer in time, sir.' : 'I could not reach the engine, sir.');
   }
-  if(myAbort.signal.aborted) return;          // don't post-process / speak an interrupted turn
+  if(myAbort.signal.aborted && !out.timedOut) return;   // don't post-process / speak an interrupted turn
   const reads=[];
   for(const c of calls){
     const def=T.get(c.name); if(!def) continue;
     stepMark('tool_call_complete', performance.now()-t0);
+    if(turn) turn.tools.push(c.name);
     if(def.kind==='read'){ reads.push({c, def}); continue; }
     if(turn) turn.kind='write';
     // WRITE that needs a spoken yes first: read it back and hold it.
@@ -779,10 +809,10 @@ async function askTurn(text){
         content:JSON.stringify(res.ok ? (res.data ?? {message:res.message}) : {error:res.message})}))];
     try{ await streamChat(TOOL_MODEL, follow, [], myAbort, out); }
     catch(e){
-      if(myAbort.signal.aborted) return;
+      if(myAbort.signal.aborted && !out.timedOut) return;
       sayNow(out, results.map(r=>r.message).filter(Boolean).join(' ') || "I couldn't read the board, sir.");
     }
-    if(myAbort.signal.aborted) return;
+    if(myAbort.signal.aborted && !out.timedOut) return;
   }
   messages.push({role:'assistant',content:out.acc});
   subEl.innerHTML=esc(out.acc);
@@ -888,7 +918,7 @@ function scheduleBuffer(audio){
 }
 function maybeFinishTTS(){
   if(genDone && !synthRunning && synthQ.length===0 && liveSrc<=0 && firstAudio){
-    analyser=null; audioData=null; speaking=false; setState(ST.IDLE); sub(''); resumeAmbient();
+    analyser=null; audioData=null; speaking=false; setState(ST.IDLE); sub(''); resumeAmbient(); afterReply();
   } else if(genDone && ttsFailed && !window.speechSynthesis?.speaking){
     /* browser fallback handles its own end */
   }
@@ -901,7 +931,7 @@ function browserSpeak(text){
     u.voice=v.find(x=>/en-GB/i.test(x.lang)&&/male|george|daniel|ryan/i.test(x.name))
           || v.find(x=>/en-GB/i.test(x.lang)) || v[0];
     u.rate=SPEED; u.pitch=.9;
-    u.onend=()=>{ speaking=false; setState(ST.IDLE); sub(''); resumeAmbient(); };
+    u.onend=()=>{ speaking=false; setState(ST.IDLE); sub(''); resumeAmbient(); afterReply(); };
     // synthetic reactive envelope while speaking
     fakeEnvelope(Math.max(1.2, text.length/14));
     speechSynthesis.speak(u);
@@ -922,13 +952,13 @@ function flash(s){ const c=$('conn'); c.textContent='⚠ '+s; c.classList.add('o
   setTimeout(()=>c.classList.remove('off'),2500); }
 
 $('q').addEventListener('input',()=>$('send').disabled=!$('q').value.trim());
-$('q').addEventListener('keydown',e=>{ if(e.key==='Enter'){e.preventDefault();ask($('q').value);} });
-$('send').addEventListener('click',()=>ask($('q').value));
+$('q').addEventListener('keydown',e=>{ if(e.key==='Enter'){e.preventDefault(); endConversation(); ask($('q').value);} });
+$('send').addEventListener('click',()=>{ endConversation(); ask($('q').value); });
 $('mic').addEventListener('click',toggleTalk);
 $('c').addEventListener('click',toggleTalk);
 addEventListener('keydown',e=>{ if(e.code==='Space'&&document.activeElement!==$('q')){e.preventDefault(); toggleTalk();} });
 // Esc = hard interrupt (stop JARVIS speaking without starting a new turn)
-addEventListener('keydown',e=>{ if(e.key==='Escape'){ stopTTS(); if(!recording){ setState(ST.IDLE); sub(''); } } });
+addEventListener('keydown',e=>{ if(e.key==='Escape'){ endConversation(); stopTTS(); if(!recording){ setState(ST.IDLE); sub(''); } } });
 
 // Pre-warm the local TTS engine on load so the first spoken reply has no
 // cold-start lag (synthesizes a throwaway clip; not played).

@@ -62,6 +62,19 @@ def test_latency_appends_one_json_line_per_post():
     assert first["ts"]  # stamped by the server
 
 
+def test_latency_keeps_what_was_said_and_the_reply():
+    client = _client()
+    record = {**RECORD, "said": "close ask 2", "reply": "Ask 2 is marked Done, sir.",
+              "tools": ["mc_close_ask"]}
+    assert client.post("/v1/hud/latency", json=record).status_code == 204
+    row = json.loads(hud_routes.LATENCY_LOG.read_text(encoding="utf-8"))
+    assert row["said"] == "close ask 2"
+    assert row["reply"] == "Ask 2 is marked Done, sir."
+    assert row["tools"] == ["mc_close_ask"]
+    too_long = {**RECORD, "said": "x" * 301}
+    assert client.post("/v1/hud/latency", json=too_long).status_code == 422
+
+
 def test_latency_rejects_foreign_origin_and_bad_kind():
     client = _client()
     r = client.post(

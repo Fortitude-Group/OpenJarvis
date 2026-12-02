@@ -44,6 +44,11 @@ class LatencyRecord(BaseModel):
     budget_ms: Optional[float] = None
     over: bool = False
     model: str = Field(default="", max_length=120)
+    # What Rob said and what Jarvis answered, kept short, so a turn that went
+    # wrong can be read back from the log rather than guessed at.
+    said: str = Field(default="", max_length=300)
+    reply: str = Field(default="", max_length=400)
+    tools: List[str] = Field(default_factory=list, max_length=8)
 
 
 def tool_model() -> str:

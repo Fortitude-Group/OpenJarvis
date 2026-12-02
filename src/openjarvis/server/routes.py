@@ -111,16 +111,12 @@ def _ensure_identity_prompt(messages: list[Message], app_config) -> list[Message
     return [Message(role=Role.SYSTEM, content=prompt), *messages]
 
 
-@router.post("/v1/chat/completions")
-async def chat_completions(request_body: ChatCompletionRequest, request: Request):
-    """Handle chat completion requests (streaming and non-streaming)."""
-    engine = request.app.state.engine
-    agent = getattr(request.app.state, "agent", None)
-    model = request_body.model
+def _prepare_request(request_body, model, config, memory_backend):
+    """Inject memory context and score complexity. Returns ComplexityInfo or None.
 
+    Runs in a worker thread (see chat_completions).
+    """
     # Inject memory context into messages before dispatching
-    config = getattr(request.app.state, "config", None)
-    memory_backend = getattr(request.app.state, "memory_backend", None)
     if (
         config is not None
         and memory_backend is not None
@@ -204,6 +200,30 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
                 "Complexity analysis failed",
                 exc_info=True,
             )
+    return complexity_info
+
+
+@router.post("/v1/chat/completions")
+async def chat_completions(request_body: ChatCompletionRequest, request: Request):
+    """Handle chat completion requests (streaming and non-streaming)."""
+    engine = request.app.state.engine
+    agent = getattr(request.app.state, "agent", None)
+    model = request_body.model
+
+    # Memory context and complexity scoring are synchronous, and the first
+    # call after a start imports openjarvis.learning (about 30 s cold). Run
+    # them off the event loop so a cold start can't freeze every other
+    # request (/health, the HUD's polls) while it loads.
+    config = getattr(request.app.state, "config", None)
+    memory_backend = getattr(request.app.state, "memory_backend", None)
+    complexity_info = await asyncio.to_thread(
+        _prepare_request, request_body, model, config, memory_backend
+    )
+    query_text_for_complexity = next(
+        (m.content for m in reversed(request_body.messages)
+         if m.role == "user" and m.content),
+        "",
+    )
 
     if request_body.stream:
         # When the client passes `tools`, stream the model's raw

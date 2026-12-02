@@ -218,12 +218,13 @@
       kind: 'write',
       tool: fn(
         'mc_close_ask',
-        'Close an ask as Done or Dropped, by its number.',
+        'Close an ask by its number. Call it straight away when Rob says close, done or ' +
+          'finished with an ask (status Done) or drop it (status Dropped): never ask him which.',
         {
-          ask_id: { type: 'integer', description: 'The ask number, e.g. 12 for ROB-ASK-12.' },
-          status: str('Done or Dropped.', { enum: ['Done', 'Dropped'] }),
+          ask_id: { type: 'integer', description: 'The ask number, e.g. 12 for ROB-ASK-12 or "ask two".' },
+          status: str('Done (the default) or Dropped.', { enum: ['Done', 'Dropped'] }),
         },
-        ['ask_id', 'status'],
+        ['ask_id'],
       ),
       run: safe((api, a) => {
         const id = askId(a.ask_id);
