@@ -29,7 +29,16 @@ PROJECTS: Expected = {
     "Key": ("rich_text", None),
     "Stage": (
         "select",
-        ["Idea", "Spec", "Building", "Pre-launch", "Live", "Marketing", "Parked", "Killed"],
+        [
+            "Idea",
+            "Spec",
+            "Building",
+            "Pre-launch",
+            "Live",
+            "Marketing",
+            "Parked",
+            "Killed",
+        ],
     ),
     "Type": ("select", ["Product", "Showcase", "Content", "Internal"]),
     "Priority": ("select", ["P1", "P2", "P3"]),
@@ -48,7 +57,14 @@ ASKS: Expected = {
     "Status": ("status", ["Waiting on Rob", "Answered", "Done", "Dropped"]),
     "Type": (
         "select",
-        ["Decision", "Approval", "Review", "Info needed", "Access needed", "Manual step"],
+        [
+            "Decision",
+            "Approval",
+            "Review",
+            "Info needed",
+            "Access needed",
+            "Manual step",
+        ],
     ),
     "Urgency": ("select", ["Blocking", "Soon", "Whenever"]),
     "Context": ("rich_text", None),
@@ -120,15 +136,16 @@ def main() -> int:
     problems: List[str] = []
     for name, (source_id, expected) in SOURCES.items():
         try:
-            r = httpx.get(f"{API}/data_sources/{source_id}", headers=headers, timeout=15)
+            r = httpx.get(
+                f"{API}/data_sources/{source_id}", headers=headers, timeout=15
+            )
         except httpx.HTTPError as e:
             problems.append(f"{name}: request failed ({type(e).__name__})")
             continue
         if r.status_code != 200:
             body = r.json() if r.content else {}
-            problems.append(
-                f"{name}: HTTP {r.status_code} {body.get('code', '')}: {body.get('message', '')}"
-            )
+            code, msg = body.get("code", ""), body.get("message", "")
+            problems.append(f"{name}: HTTP {r.status_code} {code}: {msg}")
             continue
         live = r.json()
         print(f"{name}: {len(live.get('properties', {}))} properties")

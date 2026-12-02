@@ -2,13 +2,19 @@
 #   Backend API  :8000   (jarvis serve - chat + local speech-to-text)
 #   Vite         :5173   (serves the HUD page)
 #   TTS sidecar  :8731   (Kokoro bm_george voice)
+#   Wake sidecar :8732   ("Hey Jarvis", openWakeWord, on this machine only)
+#
+# Before starting them it checks the venv still has the voice packages (and
+# reinstalls them if not), seeds ~/.openjarvis/SOUL.md if it is still the stock
+# stub, and starts Ollama if it isn't running.
 #
 #   Usage:  powershell -ExecutionPolicy Bypass -File E:\jarvis\OpenJarvis\hud\start.ps1
 #           ... -Overlay    open as an always-on-top overlay instead of a browser tab
 #           ... -Restart    restart this repo's servers too (after editing or pulling code)
 #
-# Server output is logged to %LOCALAPPDATA%\jarvis-hud\logs (backend, tts, frontend).
-# The backend and voice sidecar run under hud\keep-running.ps1, which restarts them
+# Server output is logged to %LOCALAPPDATA%\jarvis-hud\logs (backend, tts, wake,
+# frontend), with latency.jsonl recording each voice turn's timings.
+# The backend and the two voice sidecars run under hud\keep-running.ps1, which restarts them
 # if they exit and logs the exit code to <name>.err.log.
 #
 # If a port is held by anything other than this repo (another OpenJarvis install,
@@ -133,11 +139,71 @@ $logDir = Join-Path $env:LOCALAPPDATA 'jarvis-hud\logs'
 New-Item -ItemType Directory -Force -Path $logDir | Out-Null
 $psExe  = (Get-Process -Id $PID).Path
 
-# 1) Start the three servers. The backend and voice run supervised (see Start-HudServer).
+# 0) Prerequisites.
+# The project venv must hold the voice packages. A plain `uv run` can rebuild
+# .venv with only the base dependencies (it did on 2026-12-02), and then the
+# backend and voice die on their next restart. Check, and repair if needed.
+$extras = '--extra desktop --extra inference-cloud --extra wake'
+$venvPy = Join-Path $repo '.venv\Scripts\python.exe'
+$haveVoice = $false
+if (Test-Path $venvPy) {
+  & $venvPy -c 'import kokoro, faster_whisper, openwakeword' 2>$null
+  $haveVoice = ($LASTEXITCODE -eq 0)
+}
+if ($haveVoice) { Say 'ok' 'voice packages installed' Green }
+else {
+  Say '..' 'voice packages missing, reinstalling (can take several minutes)' Yellow
+  Push-Location $repo
+  & cmd.exe /d /c "uv sync --inexact $extras > `"$(Join-Path $logDir 'uv-sync.log')`" 2>&1"
+  Pop-Location
+  if ($LASTEXITCODE -eq 0) { Say 'ok' 'voice packages reinstalled' Green }
+  else { Say 'FAIL' "uv sync failed, see $logDir\uv-sync.log" Red; $failed = $true }
+}
+
+# Jarvis's persona (~/.openjarvis/SOUL.md) is seeded from configs/openjarvis/SOUL.md
+# only while it is missing or still the stock stub. Your own edits are never replaced.
+if ($haveVoice -or (Test-Path $venvPy)) {
+  Push-Location $repo
+  $seed = (& $venvPy -c 'from openjarvis.server.persona import seed_soul; print(seed_soul())' 2>$null | Select-Object -Last 1)
+  Pop-Location
+  switch ($seed) {
+    'seeded'       { Say 'ok' 'persona: SOUL.md written from configs/openjarvis/SOUL.md' Green }
+    'kept'         { Say 'ok' 'persona: kept your SOUL.md' Green }
+    'missing-seed' { Say 'FAIL' 'persona: configs/openjarvis/SOUL.md is missing' Red }
+    default        { Say 'FAIL' 'persona: could not check SOUL.md' Red }
+  }
+}
+
+# The backend's default engine is Ollama (~/.openjarvis/config.toml). After a
+# reboot it isn't always running, and the backend then exits at once with
+# "No inference engine available".
+if (-not (Get-PortOwner 11434)) {
+  $ollamaApp = Join-Path $env:LOCALAPPDATA 'Programs\Ollama\ollama app.exe'
+  $ollamaExe = Join-Path $env:LOCALAPPDATA 'Programs\Ollama\ollama.exe'
+  Say '..' 'starting Ollama' Yellow
+  if (Test-Path $ollamaApp) { Start-Process $ollamaApp }
+  elseif (Test-Path $ollamaExe) { Start-Process $ollamaExe -ArgumentList 'serve' -WindowStyle Hidden }
+  if (Wait-Until { [bool](Get-PortOwner 11434) } 60) { Say 'ok' 'Ollama up on :11434' Green }
+  else { Say 'FAIL' 'Ollama did not start; the backend needs it' Red; $failed = $true }
+} else { Say 'ok' 'Ollama already running on :11434' Green }
+
+# 1) Start the servers. The backend and voice run supervised (see Start-HudServer).
+#    --extra flags keep uv from pruning the voice packages if it rebuilds the venv.
 $okApi  = Start-HudServer 'backend'     'backend'  8000 "$api/v1/models" $repo 180 `
-            -command 'uv run jarvis serve --port 8000'
+            -command "uv run $extras jarvis serve --port 8000"
 $okTts  = Start-HudServer 'tts sidecar' 'tts'      8731 ''               $repo 90 `
-            -command 'uv run python hud/tts_sidecar.py'
+            -command "uv run $extras python hud/tts_sidecar.py"
+$okWake = Start-HudServer 'wake sidecar' 'wake'   8732 "http://127.0.0.1:8732/health" $repo 90 `
+            -command "uv run $extras python hud/wake_sidecar.py"
+# The wake word is optional: without the mic the HUD falls back to its own
+# (browser) wake word, so a closed mic is a warning, not a failure.
+if ($okWake) {
+  try {
+    $wh = Invoke-RestMethod 'http://127.0.0.1:8732/health' -TimeoutSec 10
+    if ($wh.mic -eq 'open') { Say 'ok' ("wake word listening on {0}" -f $wh.device) Green }
+    else { Say 'warn' ("wake sidecar is up but the mic is {0}; the HUD will use its browser wake word" -f $wh.mic) Yellow }
+  } catch { Say 'warn' 'wake sidecar did not answer /health' Yellow }
+}
 $okVite = Start-HudServer 'frontend'    'frontend' 5173 ''               (Join-Path $repo 'frontend') 60 `
             -exe 'npm.cmd' -argList @('run','dev')
 if (-not ($okApi -and $okTts -and $okVite)) { $failed = $true }

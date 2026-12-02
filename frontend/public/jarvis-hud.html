@@ -195,6 +195,7 @@
 <script src="jarvis-core.js"></script>
 <script src="jarvis-tools.js"></script>
 <script src="jarvis-lights.js"></script>
+<script src="jarvis-wake.js"></script>
 <script>
 //=================================================================
 //  CONFIG
@@ -209,10 +210,14 @@ const TTS   = 'http://127.0.0.1:8731';   // Kokoro sidecar fallback (IPv4 — lo
 const VOICE = 'bm_george';
 const SPEED = 1.05;                      // +5% speech rate (starting point)
 let   MODEL = 'qwen3.5:4b';
+const LIGHTS_HINT = "You can control the user's Govee lights with the control_lights tool; "
+            + "call it whenever they ask to change the lights.";
+// Offline fallback only. At boot the real persona comes from GET /v1/persona
+// (~/.openjarvis/SOUL.md), the same file the act runner and the digest read.
 const SYSTEM = "You are JARVIS, a refined British AI butler. Be concise, calm, "
             + "and address the user as 'sir'. One or two sentences unless asked for more. "
-            + "You can control the user's Govee lights with the control_lights tool; "
-            + "call it whenever they ask to change the lights.";
+            + LIGHTS_HINT;
+let PERSONA = '';                    // SOUL.md text once loaded; '' means use SYSTEM
 
 //=================================================================
 //  STATE
@@ -226,8 +231,17 @@ let audioCtx = null;
 let level = 0;                              // smoothed 0..1 audio level
 
 const $ = id => document.getElementById(id);
+let wakeQuietTimer=null;
 function setState(s){
+  const was = state;
   state = s;
+  // Tell the wake sidecar while JARVIS is talking, so his own voice can't wake him.
+  if(window.JarvisWake){
+    if(s===ST.SPEAKING && was!==ST.SPEAKING){ clearTimeout(wakeQuietTimer); JarvisWake.speaking(true); }
+    else if(was===ST.SPEAKING && s!==ST.SPEAKING){
+      clearTimeout(wakeQuietTimer); wakeQuietTimer=setTimeout(()=>JarvisWake.speaking(false),300);
+    }
+  }
   $('stxt').textContent = s;
   const col = COLOR[s];
   document.documentElement.style.setProperty('--cyan', col);
@@ -1004,9 +1018,53 @@ function buildModelSelect(local){
   add('Cloud', CLOUD_MODELS);
   sel.onchange=()=>setModel(sel.value);
 }
+// WAKE WORD: "Hey Jarvis" from the local sidecar (:8732). Audio never leaves the
+// machine before the wake. If the sidecar is down, the Web Speech wake word
+// (mic button) still works as before.
+function chime(){
+  try{
+    const ac=ensureCtx(), o=ac.createOscillator(), g=ac.createGain(), t=ac.currentTime;
+    o.type='sine'; o.frequency.setValueAtTime(880,t); o.frequency.exponentialRampToValueAtTime(1320,t+0.09);
+    g.gain.setValueAtTime(0.0001,t); g.gain.exponentialRampToValueAtTime(0.18,t+0.015);
+    g.gain.exponentialRampToValueAtTime(0.0001,t+0.12);
+    o.connect(g); g.connect(ac.destination); o.start(t); o.stop(t+0.13);
+  }catch{}
+}
+function onWake(ev){
+  if(recording) return;
+  setState(ST.LISTENING); sub('Yes, sir?'); chime();
+  const ms=performance.timeOrigin+performance.now()-(ev.t_detect||0);
+  if(ev.t_detect){
+    const over=ms>BUDGET.wake;
+    fetch(API+'/v1/hud/latency',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({kind:'wake', steps:{wake_to_listening:Math.round(ms)}, budget_ms:BUDGET.wake, over, model:''}),
+      signal:AbortSignal.timeout(5000)}).catch(()=>{});
+  }
+  startRecording();      // the usual whisper path; ends when you stop talking
+}
+function connectWake(){
+  if(!window.JarvisWake) return;
+  JarvisWake.connect(onWake, st=>{
+    const c=$('conn'); if(!c || ambient) return;
+    const base=(c.dataset.online||'◆ online').replace(/ · wake.*$/,'');
+    c.dataset.online = st.available && st.mic==='open' ? base+' · wake “Hey Jarvis”' : base;
+    c.textContent=c.dataset.online;
+  });
+}
+async function loadPersona(){
+  try{
+    const r=await fetch(API+'/v1/persona',{signal:AbortSignal.timeout(3000)});
+    if(!r.ok) return;
+    const d=await r.json();
+    if(d.source==='soul' && d.text){
+      PERSONA=d.text.trim();
+      messages[0]={role:'system', content:PERSONA+'\n\n'+LIGHTS_HINT};
+    }
+  }catch{}
+}
 (async function boot(){
   let local=[];
-  await loadHudSettings();
+  await Promise.all([loadHudSettings(), loadPersona()]);
   try{
     const r=await fetch(API+'/v1/models'); const d=await r.json();
     local=(Array.isArray(d)?d:(d.data||d.models||[])).map(m=>m.id||m.name).filter(Boolean);
@@ -1019,6 +1077,7 @@ function buildModelSelect(local){
   // Default to Sonnet 4.6 (cloud) unless the user previously picked something else.
   const pick = (saved && all.includes(saved)) ? saved : 'claude-sonnet-4-6';
   setModel(pick);
+  connectWake();        // after the status line is set, so the wake note isn't overwritten
   // Pre-warm the selected chat model so the FIRST real turn isn't a cold ~3s start
   // (warm TTFT is ~1s; cold is ~3s while the agent/cloud connection spins up).
   fetch(API+'/v1/chat/completions',{method:'POST',headers:{'Content-Type':'application/json'},

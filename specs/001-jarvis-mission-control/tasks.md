@@ -206,7 +206,7 @@
 
 ### Tests for User Story 2 (write first, see them fail) ⚠️
 
-- [ ] T029 [P] [US2] Write the failing `tests/server/test_persona.py`:
+- [X] T029 [P] [US2] Write the failing `tests/server/test_persona.py`:
   - `load_persona()` returns `(text, "soul", path)` for a file;
   - it returns `("fallback")` text for a missing, empty or undecodable file, and logs once;
   - `GET /v1/persona` returns `{text, source, path}` and refuses a foreign Origin;
@@ -215,7 +215,7 @@
   - `runner_env()` contains `JARVIS_SOUL_PATH`;
   - `morning_digest._load_persona("jarvis")` replaces `{{voice}}` with the persona and keeps the TRIAGE and CONSTRAINTS sections;
   - a denylist scan of `configs/openjarvis/SOUL.md` and `configs/openjarvis/prompts/personas/jarvis.md` finds no film character names or film quotes. The denylist is defined in the test.
-- [ ] T030 [P] [US2] Write the failing `src/openjarvis/agents/agent_runner/policy.test.mjs` with `node:test`:
+- [X] T030 [P] [US2] Write the failing `src/openjarvis/agents/agent_runner/policy.test.mjs` with `node:test`:
   - `buildSystemAppend()` puts the persona text from `JARVIS_SOUL_PATH` first, followed by the unchanged tools list and Rules;
   - a missing file falls back to `~/.openjarvis/SOUL.md`, then to the built-in line;
   - the safety Rules text is always present.
@@ -224,26 +224,26 @@
 
 ### Implementation for User Story 2
 
-- [ ] T031 [P] [US2] Create `configs/openjarvis/SOUL.md` from `docs/jarvis-SOUL-draft.md`, unedited apart from removing anything that breaks FR-027. Leave the draft in `docs/` as the brainstorm's source.
-- [ ] T032 [US2] Implement `src/openjarvis/server/persona.py`: `FALLBACK`, `soul_path()` from config `soul_path`, `load_persona()`, `seed_soul(seed, target)` and `STOCK_STUB_SHA256`. Compute that hash from the current 69-byte `~/.openjarvis/SOUL.md` stub and the text in `src/openjarvis/cli/_bootstrap.py`, and check the two match.
-- [ ] T033 [US2] Add `GET /v1/persona` to `src/openjarvis/server/hud_routes.py`, using `persona.load_persona()`.
-- [ ] T034 [US2] In `src/openjarvis/server/act_jobs.py`, make `runner_env()` set `JARVIS_SOUL_PATH` from `persona.soul_path()` when it isn't already set.
-- [ ] T035 [US2] In `src/openjarvis/agents/agent_runner/policy.mjs`:
+- [X] T031 [P] [US2] Create `configs/openjarvis/SOUL.md` from `docs/jarvis-SOUL-draft.md`, unedited apart from removing anything that breaks FR-027. Leave the draft in `docs/` as the brainstorm's source.
+- [X] T032 [US2] Implement `src/openjarvis/server/persona.py`: `FALLBACK`, `soul_path()` from config `soul_path`, `load_persona()`, `seed_soul(seed, target)` and `STOCK_STUB_SHA256`. Compute that hash from the current 69-byte `~/.openjarvis/SOUL.md` stub and the text in `src/openjarvis/cli/_bootstrap.py`, and check the two match.
+- [X] T033 [US2] Add `GET /v1/persona` to `src/openjarvis/server/hud_routes.py`, using `persona.load_persona()`.
+- [X] T034 [US2] In `src/openjarvis/server/act_jobs.py`, make `runner_env()` set `JARVIS_SOUL_PATH` from `persona.soul_path()` when it isn't already set.
+- [X] T035 [US2] In `src/openjarvis/agents/agent_runner/policy.mjs`:
   - replace the `SYSTEM_APPEND` const with an exported `buildSystemAppend()` that reads the persona per T030;
   - export `SYSTEM_APPEND` as `buildSystemAppend()` evaluated at import, so `runner.mjs:21` and `runner.mjs:67` keep working;
   - remove the line that duplicates the persona, "British English, address the user as sir", now that the persona covers it.
 
   Make T030 pass.
-- [ ] T036 [US2] Rewrite `configs/openjarvis/prompts/personas/jarvis.md`: keep the EMAIL TRIAGE, MESSAGE TRIAGE and CONSTRAINTS sections; replace the PERSONALITY and ADDRESS sections with a single `{{voice}}` line.
-- [ ] T037 [US2] In `src/openjarvis/agents/morning_digest.py`, make `_load_persona()` substitute `{{voice}}` with `persona.load_persona()[0]`. Make all of T029 pass.
+- [X] T036 [US2] Rewrite `configs/openjarvis/prompts/personas/jarvis.md`: keep the EMAIL TRIAGE, MESSAGE TRIAGE and CONSTRAINTS sections; replace the PERSONALITY and ADDRESS sections with a single `{{voice}}` line.
+- [X] T037 [US2] In `src/openjarvis/agents/morning_digest.py`, make `_load_persona()` substitute `{{voice}}` with `persona.load_persona()[0]`. Make all of T029 pass.
 
 ### Integration for User Story 2 (lead)
 
-- [ ] T038 [US2] In `frontend/public/jarvis-hud.html`, add a boot step that fetches `GET /v1/persona` with a 3-second `AbortSignal.timeout`.
+- [X] T038 [US2] In `frontend/public/jarvis-hud.html`, add a boot step that fetches `GET /v1/persona` with a 3-second `AbortSignal.timeout`.
   - Build `messages[0]` from the persona plus the lights hint.
   - Keep the hardcoded `SYSTEM` string at line 211 as the fallback when the fetch fails or returns `source: "fallback"`.
   - The tool-turn system message from T027 also starts with the persona.
-- [ ] T039 [US2] In `hud/start.ps1`, seed the persona before starting the servers by running `uv run --extra desktop python -c "from openjarvis.server.persona import seed_soul; seed_soul()"`, and report `ok persona` or `kept your SOUL.md`.
+- [X] T039 [US2] In `hud/start.ps1`, seed the persona before starting the servers by running `uv run --extra desktop python -c "from openjarvis.server.persona import seed_soul; seed_soul()"`, and report `ok persona` or `kept your SOUL.md`.
 - [ ] T040 [US2] Validate per quickstart §5 (HUD, act task, digest). Record the result in `specs/001-jarvis-mission-control/quickstart.md`, under Results.
 
 **Checkpoint**: US2 is complete, and works with or without US1.
@@ -258,7 +258,7 @@
 
 ### Tests for User Story 3 (write first, see them fail) ⚠️
 
-- [ ] T041 [P] [US3] Write the failing `tests/hud/test_wake_sidecar.py`. It imports a pure `WakeDetector(model, threshold, cooldown_s, clock)` from `hud/wake_sidecar.py`, with a fake model returning scripted scores and a fake clock. Test that:
+- [X] T041 [P] [US3] Write the failing `tests/hud/test_wake_sidecar.py`. It imports a pure `WakeDetector(model, threshold, cooldown_s, clock)` from `hud/wake_sidecar.py`, with a fake model returning scripted scores and a fake clock. Test that:
   - a score over the threshold emits one wake;
   - a second wake inside the cooldown is not emitted;
   - while `speaking` is on, the effective threshold is `max(t, 0.85)`, and a 0.6 score is counted under `suppressed`;
@@ -268,7 +268,7 @@
   - the `/health` shape matches `contracts/wake-sidecar.md`, with a fake stream;
   - the WebSocket refuses a foreign Origin with code 1008;
   - a missing mic gives `mic: "none"` and `ok: false`.
-- [ ] T042 [P] [US3] Write the failing `frontend/src/hud/wake.test.ts` for `frontend/public/jarvis-wake.js`, with a fake WebSocket:
+- [X] T042 [P] [US3] Write the failing `frontend/src/hud/wake.test.ts` for `frontend/public/jarvis-wake.js`, with a fake WebSocket:
   - it connects at boot and reconnects with backoff, capped at 10 seconds;
   - on `wake` it calls the supplied `onWake(event)` once;
   - it sends `speaking` on and off when told;
@@ -276,7 +276,7 @@
 
 ### Implementation for User Story 3
 
-- [ ] T043 [US3] Implement `hud/wake_sidecar.py`, following the shape of `hud/tts_sidecar.py`:
+- [X] T043 [US3] Implement `hud/wake_sidecar.py`, following the shape of `hud/tts_sidecar.py`:
   - FastAPI on `127.0.0.1:8732`, with CORS limited to the HUD origins;
   - `WakeDetector`, plus an openWakeWord `Model(wakeword_models=["hey_jarvis"], inference_framework="onnx", vad_threshold=0.5)` loaded from `%LOCALAPPDATA%\jarvis-hud\models`;
   - a `sounddevice.InputStream` (16 kHz, mono, int16, blocksize 1280) on the WASAPI device found in T005, with `extra_settings=sd.WasapiSettings(exclusive=False, auto_convert=True)`;
@@ -286,19 +286,19 @@
   - every wake and suppressed detection logged with its score.
 
   Make T041 pass.
-- [ ] T044 [US3] Implement `frontend/public/jarvis-wake.js`, `window.JarvisWake = { connect(onWake, onStatus), speaking(on), available }`, per `contracts/wake-sidecar.md`. Make T042 pass.
-- [ ] T045 [US3] Run `uv run --extra wake python hud/wake_sidecar.py --download` (10-minute timeout). Confirm the models land in `%LOCALAPPDATA%\jarvis-hud\models` and that `git status` shows no model file.
+- [X] T044 [US3] Implement `frontend/public/jarvis-wake.js`, `window.JarvisWake = { connect(onWake, onStatus), speaking(on), available }`, per `contracts/wake-sidecar.md`. Make T042 pass.
+- [X] T045 [US3] Run `uv run --extra wake python hud/wake_sidecar.py --download` (10-minute timeout). Confirm the models land in `%LOCALAPPDATA%\jarvis-hud\models` and that `git status` shows no model file.
 
 ### Integration for User Story 3 (lead)
 
-- [ ] T046 [US3] In `frontend/public/jarvis-hud.html`, load `jarvis-wake.js` and connect at boot. On a `wake`:
+- [X] T046 [US3] In `frontend/public/jarvis-hud.html`, load `jarvis-wake.js` and connect at boot. On a `wake`:
   1. `setState(ST.LISTENING)`;
   2. play a short chime generated with WebAudio, an oscillator of about 120 ms, so there is no asset file;
   3. start the existing whisper recording path, the same function as the mic toggle;
   4. post a latency record of `kind:"wake"` with `wake_to_listening = performance.timeOrigin + performance.now() - t_detect`.
 
   Call `JarvisWake.speaking(true)` when TTS playback starts and `false` 300 ms after it ends. If the sidecar isn't available, leave the Web Speech wake word as it is today.
-- [ ] T047 [US3] In `hud/start.ps1`:
+- [X] T047 [US3] In `hud/start.ps1`:
   - add a fourth `Start-HudServer 'wake' 'wake' 8732 'http://127.0.0.1:8732/health' $repo 60 -command 'uv run --extra wake python hud/wake_sidecar.py'`;
   - make the wake sidecar a warning rather than a failure if `mic` isn't `open`, because the HUD falls back;
   - update the header comment to list the four servers. Keep the file ASCII-only.
@@ -322,8 +322,8 @@
 
 ## Phase 7: Polish and cross-cutting (lead)
 
-- [ ] T052 [P] In `hud/start.ps1`, start every `uv run` command with `--extra desktop --extra inference-cloud --extra wake`. Before starting the servers, add an import check: `.venv\Scripts\python.exe -c "import kokoro, faster_whisper, openwakeword"`. If it fails, run `uv sync --inexact` with those extras, so a rebuilt venv repairs itself (research R15).
-- [ ] T053 [P] Update the `hud/start.ps1` usage comment and `E:\jarvis\start-jarvis.ps1` so they mention the wake sidecar. Keep both files ASCII-only, and check with `Select-String -Path hud/start.ps1 -Pattern '[^\x00-\x7F]'`.
+- [X] T052 [P] In `hud/start.ps1`, start every `uv run` command with `--extra desktop --extra inference-cloud --extra wake`. Before starting the servers, add an import check: `.venv\Scripts\python.exe -c "import kokoro, faster_whisper, openwakeword"`. If it fails, run `uv sync --inexact` with those extras, so a rebuilt venv repairs itself (research R15).
+- [X] T053 [P] Update the `hud/start.ps1` usage comment and `E:\jarvis\start-jarvis.ps1` so they mention the wake sidecar. Keep both files ASCII-only, and check with `Select-String -Path hud/start.ps1 -Pattern '[^\x00-\x7F]'`.
 - [ ] T054 Run the full suites: `uv run --extra dev pytest tests/server tests/hud -q`, `cd frontend; npx vitest run`, `node --test src/openjarvis/agents/agent_runner/policy.test.mjs` and `uv run --extra dev ruff check src tests hud`. All must pass, with no new lint errors.
 - [ ] T055 Run `E:\jarvis\start-jarvis.ps1 -Restart` and confirm `ok` for all four servers, then confirm the HUD page is served and STT warms up.
 - [ ] T056 Run the latency summary from quickstart §4 over a session of at least 10 read and 10 write turns. Report every row's median and 95th percentile against its budget, naming any that missed (SC-001 to SC-003).

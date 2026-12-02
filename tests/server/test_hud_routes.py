@@ -50,7 +50,10 @@ RECORD = {
 def test_latency_appends_one_json_line_per_post():
     client = _client()
     assert client.post("/v1/hud/latency", json=RECORD).status_code == 204
-    assert client.post("/v1/hud/latency", json={**RECORD, "kind": "read"}).status_code == 204
+    assert (
+        client.post("/v1/hud/latency", json={**RECORD, "kind": "read"}).status_code
+        == 204
+    )
     lines = hud_routes.LATENCY_LOG.read_text(encoding="utf-8").splitlines()
     assert len(lines) == 2
     first = json.loads(lines[0])
@@ -65,7 +68,10 @@ def test_latency_rejects_foreign_origin_and_bad_kind():
         "/v1/hud/latency", json=RECORD, headers={"Origin": "https://evil.example"}
     )
     assert r.status_code == 403
-    assert client.post("/v1/hud/latency", json={**RECORD, "kind": "nope"}).status_code == 422
+    assert (
+        client.post("/v1/hud/latency", json={**RECORD, "kind": "nope"}).status_code
+        == 422
+    )
     assert not hud_routes.LATENCY_LOG.exists()
 
 
@@ -83,7 +89,9 @@ def test_settings_tool_model_from_env_then_registry(monkeypatch):
 
 
 def test_settings_lists_only_cloud_models_the_engine_can_route():
-    engine = FakeEngine(["qwen3.5:4b", "claude-haiku-4-5", "claude-sonnet-4-6", "gpt-4o"])
+    engine = FakeEngine(
+        ["qwen3.5:4b", "claude-haiku-4-5", "claude-sonnet-4-6", "gpt-4o"]
+    )
     body = _client(engine).get("/v1/hud/settings").json()
     assert body["cloud_models"] == ["claude-haiku-4-5", "claude-sonnet-4-6", "gpt-4o"]
 

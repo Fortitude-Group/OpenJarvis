@@ -103,7 +103,8 @@ async def get_persona(request: Request) -> dict:
 @router.post("/v1/hud/latency", status_code=204)
 async def hud_latency(record: LatencyRecord, request: Request) -> Response:
     require_local_client(request, body=True)
-    row = {"ts": datetime.now().isoformat(timespec="milliseconds"), **record.model_dump()}
+    now = datetime.now().isoformat(timespec="milliseconds")
+    row = {"ts": now, **record.model_dump()}
     await run_in_threadpool(_append, row)
     if record.over:
         log.warning("HUD %s turn over budget: %s", record.kind, record.steps)
