@@ -9,7 +9,7 @@ import pytest
 import respx
 
 from openjarvis.core.registry import EngineRegistry
-from openjarvis.core.types import Message, Role
+from openjarvis.core.types import Message, Role, ToolCall
 from openjarvis.engine._base import EngineConnectionError
 from openjarvis.engine.ollama import OllamaEngine, _is_control_token_only_args
 
@@ -275,3 +275,28 @@ class TestOllamaStream:
             ):
                 tokens.append(tok)
         assert "Hello" in tokens
+
+    @pytest.mark.asyncio
+    async def test_stream_sends_tool_call_arguments_as_objects(
+        self, engine: OllamaEngine
+    ) -> None:
+        # A tool result handed back for a spoken reply goes through stream()
+        # (no tools). Ollama answers 400 when arguments are a JSON string.
+        history = [
+            Message(role=Role.USER, content="What's waiting on me?"),
+            Message(
+                role=Role.ASSISTANT,
+                content="",
+                tool_calls=[ToolCall(id="call_0", name="mc_briefing", arguments="{}")],
+            ),
+            Message(role=Role.TOOL, content='{"waiting": []}', tool_call_id="call_0"),
+        ]
+        body = json.dumps({"message": {"content": "Nothing, sir."}, "done": True})
+        with respx.mock:
+            route = respx.post("http://testhost:11434/api/chat").mock(
+                return_value=httpx.Response(200, text=body)
+            )
+            tokens = [t async for t in engine.stream(history, model="qwen3:8b")]
+        sent = json.loads(route.calls[0].request.content)
+        assert sent["messages"][1]["tool_calls"][0]["function"]["arguments"] == {}
+        assert "".join(tokens) == "Nothing, sir."

@@ -93,6 +93,26 @@ def _keep_alive() -> int | str:
         return raw
 
 
+def _ollama_messages(messages: Sequence[Message]) -> List[Dict[str, Any]]:
+    """``messages_to_dicts`` with tool_call arguments as objects.
+
+    Ollama's /api/chat refuses (400) a tool call whose arguments are a JSON
+    string, which is the OpenAI shape every other engine takes. All three
+    send paths go through here so none of them can forget.
+    """
+    out = messages_to_dicts(messages)
+    for md in out:
+        for tc in md.get("tool_calls", []):
+            fn = tc.get("function", {})
+            args = fn.get("arguments")
+            if isinstance(args, str):
+                try:
+                    fn["arguments"] = json.loads(args) if args.strip() else {}
+                except (json.JSONDecodeError, TypeError):
+                    pass
+    return out
+
+
 @EngineRegistry.register("ollama")
 class OllamaEngine(InferenceEngine):
     """Ollama backend via its native HTTP API."""
@@ -129,17 +149,7 @@ class OllamaEngine(InferenceEngine):
         max_tokens: int = 1024,
         **kwargs: Any,
     ) -> Dict[str, Any]:
-        msg_dicts = messages_to_dicts(messages)
-        # Ollama expects tool_call arguments as dicts, not JSON strings
-        for md in msg_dicts:
-            for tc in md.get("tool_calls", []):
-                fn = tc.get("function", {})
-                args = fn.get("arguments")
-                if isinstance(args, str):
-                    try:
-                        fn["arguments"] = json.loads(args)
-                    except (json.JSONDecodeError, TypeError):
-                        pass
+        msg_dicts = _ollama_messages(messages)
         payload: Dict[str, Any] = {
             "model": model,
             "messages": msg_dicts,
@@ -265,7 +275,7 @@ class OllamaEngine(InferenceEngine):
     ) -> AsyncIterator[str]:
         payload: Dict[str, Any] = {
             "model": model,
-            "messages": messages_to_dicts(messages),
+            "messages": _ollama_messages(messages),
             "stream": True,
             "options": {
                 "temperature": temperature,
@@ -332,16 +342,7 @@ class OllamaEngine(InferenceEngine):
         response. Falls back to a tools-less retry on 400 (mirrors
         ``generate()``'s behaviour for models that don't support tools).
         """
-        msg_dicts = messages_to_dicts(messages)
-        for md in msg_dicts:
-            for tc in md.get("tool_calls", []):
-                fn = tc.get("function", {})
-                args = fn.get("arguments")
-                if isinstance(args, str):
-                    try:
-                        fn["arguments"] = json.loads(args)
-                    except (json.JSONDecodeError, TypeError):
-                        pass
+        msg_dicts = _ollama_messages(messages)
 
         payload: Dict[str, Any] = {
             "model": model,

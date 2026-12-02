@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import uuid
 from typing import Any
@@ -11,7 +12,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
 from openjarvis.core.paths import get_config_dir
-from openjarvis.core.types import Message, Role
+from openjarvis.core.types import Message, Role, ToolCall
 from openjarvis.server.models import (
     ChatCompletionChunk,
     ChatCompletionRequest,
@@ -29,6 +30,25 @@ from openjarvis.server.models import (
 router = APIRouter()
 
 
+def _to_tool_calls(raw) -> list[ToolCall] | None:
+    """OpenAI-shape ``tool_calls`` dicts -> core ToolCall objects.
+
+    Without these, an assistant turn that called a tool lost its calls here, so
+    the following ``role: tool`` result had nothing to answer and Anthropic
+    refused the request.
+    """
+    calls = []
+    for tc in raw or []:
+        fn = tc.get("function") or {}
+        if not tc.get("id") or not fn.get("name"):
+            continue
+        args = fn.get("arguments", "")
+        if not isinstance(args, str):
+            args = json.dumps(args)
+        calls.append(ToolCall(id=tc["id"], name=fn["name"], arguments=args))
+    return calls or None
+
+
 def _to_messages(chat_messages) -> list[Message]:
     """Convert Pydantic ChatMessage objects to core Message objects."""
     messages = []
@@ -39,6 +59,7 @@ def _to_messages(chat_messages) -> list[Message]:
                 role=role,
                 content=m.content or "",
                 name=m.name,
+                tool_calls=_to_tool_calls(m.tool_calls),
                 tool_call_id=m.tool_call_id,
             )
         )
