@@ -70,6 +70,7 @@ URGENCY_RANK = {"Blocking": 0, "Soon": 1, "Whenever": 2}
 PRIORITY_RANK = {"P1": 0, "P2": 1, "P3": 2}
 
 PROJECT_PROPS = [
+    "No.",
     "Project",
     "Key",
     "Stage",

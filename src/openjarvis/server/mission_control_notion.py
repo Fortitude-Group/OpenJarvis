@@ -36,7 +36,7 @@ NOTION_VERSION = "2026-12-01"
 PROJECTS = "4294d362-b817-8135-a8ec-000b8f3dc66d"
 ASKS = "4294d362-b817-81b3-a3d7-000b76c8aec7"
 MAX_PAGES = 10
-READ_ONLY = frozenset({"Ask ID", "Open", "Waiting on me", "Edited", "Raised"})
+READ_ONLY = frozenset({"Ask ID", "No.", "Open", "Waiting on me", "Edited", "Raised"})
 TRASH_KEYS = ("in_trash", "is_archived", "archived")
 
 

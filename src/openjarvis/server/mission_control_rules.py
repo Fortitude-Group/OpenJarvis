@@ -126,8 +126,42 @@ def _distance(a: str, b: str) -> int:
     return prev[-1]
 
 
+# "4", "project 4", "project four", "number 4", "PROJ-4": a project's board number.
+_PROJECT_NO = re.compile(
+    r"^(?:the\s+)?(?:project|proj)?[\s-]*(?:number|no\.?)?[\s-]*"
+    r"([a-z]+(?:[\s-][a-z]+)?|\d+)$"
+)
+_TENS = {"twenty": 20, "thirty": 30, "forty": 40, "fifty": 50}
+
+
+def project_number(spoken: str) -> Optional[int]:
+    """The board number Rob said ("22", "twenty two"), or None for a name."""
+    m = _PROJECT_NO.match(str(spoken or "").strip().lower())
+    if not m:
+        return None
+    said = m.group(1)
+    if said.isdigit():
+        return int(said)
+    parts = re.split(r"[\s-]", said)
+    if len(parts) == 1 and parts[0] in NUMBER_WORDS:
+        return int(NUMBER_WORDS[parts[0]])
+    if len(parts) == 2 and parts[0] in _TENS:
+        unit = NUMBER_WORDS.get(parts[1], "")
+        if unit.isdigit() and 0 < int(unit) < 10:
+            return _TENS[parts[0]] + int(unit)
+    return None
+
+
 def resolve_project(projects: List[dict], spoken: str) -> dict:
     """Rule 5: exactly one project, or Ambiguous / NotFound. Never a guess."""
+    no = project_number(spoken)
+    if no is not None:
+        hits = [p for p in projects if p.get("no") == no]
+        if len(hits) == 1:
+            return hits[0]
+        raise MissionControlError(
+            "not_found", f"There's no project {no} on the board, sir.", {"closest": []}
+        )
     q = squash(spoken)
     qwords = [w for w in words(spoken) if w not in NAME_STOPWORDS]
     rows = [(p, squash(p.get("key", "")), squash(p.get("title", ""))) for p in projects]
@@ -208,6 +242,7 @@ def project_row(page: dict) -> Dict[str, Any]:
     p = page.get("properties", {})
     return {
         "page_id": page.get("id", ""),
+        "no": plain(p.get("No.")),
         "title": plain(p.get("Project")) or "",
         "key": plain(p.get("Key")) or "",
         "stage": plain(p.get("Stage")) or "",

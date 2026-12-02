@@ -70,6 +70,10 @@ describe('JarvisTools.route', () => {
     'give me the briefing',
     'how is mission control looking',
     'any blocking asks?',
+    'close ask 12',
+    'mark ask twelve as done',
+    'drop ROB-ASK-7',
+    'move project 4 to Live',
   ])('routes %s to mission control', (t) => {
     expect(tools().route(t, names)).toBe('mc');
   });
@@ -79,6 +83,7 @@ describe('JarvisTools.route', () => {
     'turn the office lights blue',
     'tell me a joke',
     'set the tv lights to 20 percent',
+    'can I ask one thing',
   ])('keeps %s on chat', (t) => {
     expect(tools().route(t, names)).toBe('chat');
   });

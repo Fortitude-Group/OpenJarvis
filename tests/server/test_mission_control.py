@@ -35,6 +35,7 @@ from openjarvis.server.mission_control_rules import (  # noqa: E402
     is_duplicate,
     one_question,
     parse_options,
+    project_number,
     resolve_project,
 )
 
@@ -88,6 +89,7 @@ SCHEMA_TYPES = {
         "Inputs": "relation",
         "Waiting on me": "rollup",
         "Edited": "last_edited_time",
+        "No.": "unique_id",
     },
     ASKS: {
         "Ask": "title",
@@ -120,12 +122,13 @@ def _schema(source):
     }
 
 
-def _project(pid, title, key, stage, typ, prio, inputs=()):
+def _project(pid, title, key, stage, typ, prio, inputs=(), no=None):
     return {
         "object": "page",
         "id": pid,
         "created_time": "2026-10-01T09:00:00.000Z",
         "properties": {
+            "No.": {"type": "unique_id", "unique_id": {"prefix": "PROJ", "number": no}},
             "Project": _title(title),
             "Key": _rt(key),
             "Stage": _sel(stage),
@@ -186,10 +189,10 @@ def _ask(n, project, status, urgency, text, created, context="", options="", ans
 
 def _rows():
     projects = [
-        _project("p-quizly", "Quizly", "quizly", "Building", "Product", "P1"),
-        _project("p-oqr", "Omnis-QR", "omnis-qr", "Live", "Product", "P2"),
-        _project("p-oqrpro", "Omnis-QR Pro", "omnis-qr-pro", "Idea", "Product", "P3"),
-        _project("p-pqc", "PQCExpose", "pqcexpose", "Building", "Showcase", "P1"),
+        _project("p-quizly", "Quizly", "quizly", "Building", "Product", "P1", no=1),
+        _project("p-oqr", "Omnis-QR", "omnis-qr", "Live", "Product", "P2", no=2),
+        _project("p-oqrpro", "Omnis-QR Pro", "omnis-qr-pro", "Idea", "Product", "P3", no=3),
+        _project("p-pqc", "PQCExpose", "pqcexpose", "Building", "Showcase", "P1", no=4),
     ]
     asks = [
         _ask(
@@ -788,6 +791,13 @@ def test_stage_change_and_no_op(http, fake):
     assert r.json()["message"] == "Quizly is already Live, sir."
 
 
+def test_stage_change_by_project_number(http, fake):
+    r = http.post(f"{BASE}/projects/project%201/stage", json={"stage": "Live"})
+    assert r.json()["message"] == "Quizly is now Live, sir."
+    ((_, path, _),) = fake.writes()
+    assert path == "/pages/p-quizly"
+
+
 def test_report_writes_today_and_next_action(http, fake):
     r = http.post(
         f"{BASE}/projects/pqcexpose/report",
@@ -1042,6 +1052,47 @@ PROJ = [
 )
 def test_resolve_project(spoken, title):
     assert resolve_project(PROJ, spoken)["title"] == title
+
+
+NUMBERED = [dict(p, no=i) for i, p in enumerate(PROJ, start=1)]
+
+
+@pytest.mark.parametrize(
+    "spoken,title",
+    [
+        ("2", "Omnis-QR"),
+        ("project 3", "Omnis-QR Pro"),
+        ("project four", "PQCExpose"),
+        ("number one", "Quizly"),
+        ("PROJ-2", "Omnis-QR"),
+        ("the project no. 4", "PQCExpose"),
+        ("quizly", "Quizly"),  # names still work
+    ],
+)
+def test_resolve_project_by_number(spoken, title):
+    assert resolve_project(NUMBERED, spoken)["title"] == title
+
+
+@pytest.mark.parametrize(
+    "spoken,n",
+    [
+        ("22", 22),
+        ("project twenty two", 22),
+        ("Project Twenty-Six", 26),
+        ("twenty", 20),
+        ("omnis qr", None),
+        ("quizly", None),
+        ("twenty quizly", None),
+    ],
+)
+def test_project_number(spoken, n):
+    assert project_number(spoken) == n
+
+
+def test_resolve_project_unknown_number():
+    with pytest.raises(MissionControlError) as e:
+        resolve_project(NUMBERED, "project 9")
+    assert e.value.code == "not_found" and "project 9" in e.value.spoken
 
 
 def test_resolve_project_errors():

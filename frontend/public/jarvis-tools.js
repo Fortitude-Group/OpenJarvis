@@ -54,6 +54,8 @@
   // Deterministic pre-router (research R4): board words or a known project
   // name send the turn to the tool model with the Mission Control tools.
   const STAGES = 'idea|spec|building|pre-?launch|live|marketing|parked|killed';
+  const NUMS = 'one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|' +
+    'fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty';
   const BOARD = new RegExp(
     [
       String.raw`\bwaiting on me\b`,
@@ -65,6 +67,9 @@
       String.raw`\bbriefing\b`,
       String.raw`\bthe board\b`,
       String.raw`\b(raise|close|drop) (an |the )?ask\b`,
+      String.raw`\b(rob-)?ask[\s-]*(number |no\.? ?)?\d+\b`,
+      String.raw`\bask number (${NUMS})\b`,
+      String.raw`\b(close|drop|answer|mark|done with)\b.*\bask (${NUMS})\b`,
       String.raw`\bprojects?\b`,
       String.raw`\bmove .+ to (${STAGES})\b`,
       String.raw`\b(state|status) of\b`,
