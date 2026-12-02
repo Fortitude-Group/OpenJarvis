@@ -30,7 +30,7 @@
     try { return JSON.parse(raw || '{}'); } catch { return {}; }
   }
 
-  async function run(api, rawArgs) {
+  async function call(api, rawArgs) {
     const a = parseArgs(rawArgs);
     const body = {
       light: String(a.light || ''),
@@ -46,12 +46,17 @@
         body: JSON.stringify(body),
       });
       const j = await r.json().catch(() => ({}));
-      if (r.ok) return j.message || 'Done, sir.';
+      if (r.ok) return { ok: true, message: j.message || 'Done, sir.' };
       const d = j.detail;
-      return typeof d === 'string' ? d : "The lights didn't take that, sir.";
+      return { ok: false, message: typeof d === 'string' ? d : "The lights didn't take that, sir." };
     } catch {
-      return "I couldn't reach the lights, sir.";
+      return { ok: false, message: "I couldn't reach the lights, sir." };
     }
+  }
+
+  // Resolves to a sentence ready to speak, whether the lights changed or not.
+  async function run(api, rawArgs) {
+    return (await call(api, rawArgs)).message;
   }
 
   // Collects streamed tool_call deltas (OpenAI shape) into whole calls.
@@ -71,5 +76,18 @@
     };
   }
 
+  // Registered with the shared tool registry (jarvis-tools.js) when it is loaded.
+  // A write: the HUD speaks the returned message straight away.
+  if (window.JarvisTools) {
+    window.JarvisTools.register({
+      name: 'control_lights',
+      kind: 'write',
+      tool: TOOL,
+      confirm: () => null,
+      run: call,
+    });
+  }
+
+  // Kept for one release so older pages still work.
   window.JarvisLights = { TOOL, run, collector };
 })();

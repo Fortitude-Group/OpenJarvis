@@ -148,6 +148,13 @@ speech-cuda = [
     "nvidia-cudnn-cu12>=9.1,<10; sys_platform == 'win32'",
 ]
 speech-deepgram = ["deepgram-sdk>=3.0"]
+# "Hey Jarvis" wake word for the HUD (hud/wake_sidecar.py). openWakeWord's
+# stock models are CC BY-NC-SA 4.0: downloaded at install, never committed.
+wake = [
+    "openwakeword==0.6.0",
+    "onnxruntime==1.24.2",
+    "sounddevice==0.5.6",
+]
 eval-wandb = ["wandb>=0.17"]
 eval-sheets = ["gspread>=6.0", "google-auth>=2.0"]
 mining-pearl-cpu = [

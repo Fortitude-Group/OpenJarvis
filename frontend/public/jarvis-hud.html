@@ -193,6 +193,7 @@
 
 <script src="jarvis-shaders.js"></script>
 <script src="jarvis-core.js"></script>
+<script src="jarvis-tools.js"></script>
 <script src="jarvis-lights.js"></script>
 <script>
 //=================================================================
@@ -579,6 +580,21 @@ async function onRecordingStop(){
 //  CHAT  (/v1/chat/completions, streaming)
 //=================================================================
 let t0=0, ntok=0;
+// LATENCY: one record per voice turn to /v1/hud/latency (latency.jsonl), so each
+// budget row in specs/001-jarvis-mission-control is measured, not guessed.
+let turn=null;
+const BUDGET={read:1500, write:1000, wake:300};
+function markTurn(kind, model){ turn={kind, model, t0:performance.now(), steps:{}}; }
+function stepMark(name, ms){ if(turn) turn.steps[name]=Math.round(ms); }
+function sendLatency(){
+  if(!turn) return; const T=turn; turn=null;
+  const budget=BUDGET[T.kind]??null;
+  const key=T.kind==='wake' ? 'wake_to_listening' : 'transcript_to_first_audio';
+  const over=budget!=null && (T.steps[key]??0)>budget;
+  fetch(API+'/v1/hud/latency',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({kind:T.kind, steps:T.steps, budget_ms:budget, over, model:T.model||''}),
+    signal:AbortSignal.timeout(5000)}).catch(()=>{});
+}
 async function ask(text){
   if(!text.trim()) return;
   stopTTS();                       // interrupt any current speech/stream before a new turn
@@ -586,13 +602,15 @@ async function ask(text){
   messages.push({role:'user',content:text});
   setState(ST.THINKING); sub(''); resetTTS();
   let acc='', firstTok=0; t0=performance.now(); ntok=0;
+  markTurn('chat', MODEL);
   const subEl=$('subtitle');
   const myAbort = currentChatAbort = new AbortController();   // this turn's controller
-  const L=window.JarvisLights, calls=L ? L.collector() : null;   // control_lights tool calls
+  const T=window.JarvisTools, calls=T ? T.collector() : null;    // tool calls the model makes
+  const tools=T ? T.declarations(['control_lights']) : [];
   try{
     const r=await fetch(API+'/v1/chat/completions',{
       method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({model:MODEL,messages,stream:true,...(L?{tools:[L.TOOL]}:{})}),
+      body:JSON.stringify({model:MODEL,messages,stream:true,...(tools.length?{tools}:{})}),
       signal:myAbort.signal
     });
     if(!r.ok) throw new Error(r.status);
@@ -607,7 +625,8 @@ async function ask(text){
         try{ const j=JSON.parse(p);
           if(calls) calls.add(j.choices?.[0]?.delta?.tool_calls);
           const c=j.choices?.[0]?.delta?.content;
-          if(c){ if(!firstTok){firstTok=performance.now(); $('lat').textContent=Math.round(firstTok-t0)+'ms';}
+          if(c){ if(!firstTok){firstTok=performance.now(); $('lat').textContent=Math.round(firstTok-t0)+'ms';
+              stepMark('transcript_to_first_byte', firstTok-t0);}
             acc+=c; ntok++; feedTTS(c);
             subEl.innerHTML=esc(acc)+'<span class="caret"></span>';
             $('rate').textContent=(ntok/((performance.now()-t0)/1000)).toFixed(1);
@@ -620,12 +639,19 @@ async function ask(text){
     if(!acc){ acc='I could not reach the engine, sir.'; feedTTS(acc); }
   }
   if(myAbort.signal.aborted) return;          // don't post-process / speak an interrupted turn
-  for(const c of (calls ? calls.lights() : [])){   // the model asked for the lights: do it, then say so
-    sub('lights…');
-    const said=await L.run(API, c.args);
+  // WRITE tools (lights, ...): do it, then speak the route's sentence. No second model turn.
+  for(const c of (calls ? calls.calls() : [])){
+    const def=T.get(c.name); if(!def || def.kind!=='write') continue;
+    if(turn) turn.kind='write';
+    stepMark('tool_call_complete', performance.now()-t0);
+    sub(c.name.replace(/_/g,' ')+'…');
+    const h0=performance.now();
+    const out=await def.run(API, c.args, {utterance:text});
     if(myAbort.signal.aborted) return;
+    stepMark('http_ms', performance.now()-h0);
+    const said=out.message;
     acc+=(acc?' ':'')+said; feedTTS((acc===said?'':' ')+said);
-    $('lat').textContent=Math.round(performance.now()-t0)+'ms▸lights';
+    $('lat').textContent=Math.round(performance.now()-t0)+'ms▸'+c.name;
   }
   messages.push({role:'assistant',content:acc});
   subEl.innerHTML=esc(acc);
@@ -725,7 +751,8 @@ function scheduleBuffer(audio){
   const start=Math.max(ac.currentTime+0.02, playHead);
   src.start(start); playHead=start+audio.duration; liveSrc++;
   if(!firstAudio){ firstAudio=true; speaking=true; setState(ST.SPEAKING);
-    $('lat').textContent=Math.round(performance.now()-t0)+'ms▸audio'; }
+    $('lat').textContent=Math.round(performance.now()-t0)+'ms▸audio';
+    if(turn){ stepMark('transcript_to_first_audio', performance.now()-turn.t0); sendLatency(); } }
   src.onended=()=>{ liveSrc--; const i=ttsSources.indexOf(src); if(i>=0) ttsSources.splice(i,1); maybeFinishTTS(); };
 }
 function maybeFinishTTS(){
@@ -940,12 +967,25 @@ fetch(API+'/v1/speech/tts',{method:'POST',headers:{'Content-Type':'application/j
 //   /v1/models is local-only; cloud models are routed by the backend
 //   when the matching API key is set (e.g. ANTHROPIC_API_KEY -> claude-*).
 //=================================================================
-const CLOUD_MODELS = [
+let   CLOUD_MODELS = [
   'claude-sonnet-4-6','claude-opus-4-6','claude-haiku-4-5',
   'gpt-4o','gpt-4o-mini','gemini-3-pro','gemini-2.5-pro',
 ];
 const CLOUD_PFX = ['gpt-','o1-','o3-','o4-','claude-','gemini-','openrouter/','chatgpt-'];
 const isCloud = m => CLOUD_PFX.some(p => (m||'').startsWith(p));
+let TOOL_MODEL = 'claude-haiku-4-5';   // model for Mission Control tool turns (JARVIS_TOOL_MODEL)
+let PROJECT_NAMES = [];               // board project keys + titles, for the tool router
+// What the backend can actually route right now; the list above is the offline fallback.
+async function loadHudSettings(){
+  try{
+    const r=await fetch(API+'/v1/hud/settings',{signal:AbortSignal.timeout(4000)});
+    if(!r.ok) return;
+    const d=await r.json();
+    if(Array.isArray(d.cloud_models) && d.cloud_models.length) CLOUD_MODELS=d.cloud_models;
+    if(d.tool_model) TOOL_MODEL=d.tool_model;
+    if(Array.isArray(d.project_names)) PROJECT_NAMES=d.project_names;
+  }catch{}
+}
 function setModel(id){
   if(!id) return;
   MODEL=id; $('model').textContent=id;
@@ -966,6 +1006,7 @@ function buildModelSelect(local){
 }
 (async function boot(){
   let local=[];
+  await loadHudSettings();
   try{
     const r=await fetch(API+'/v1/models'); const d=await r.json();
     local=(Array.isArray(d)?d:(d.data||d.models||[])).map(m=>m.id||m.name).filter(Boolean);

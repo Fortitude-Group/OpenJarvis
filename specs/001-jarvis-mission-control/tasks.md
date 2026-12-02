@@ -37,16 +37,16 @@
 
 **Purpose**: a fresh base, the new dependencies, and the live checks that later phases rely on.
 
-- [ ] T001 Fetch, then fast-forward `main`: `git fetch origin`, then `git pull --ff-only` in `E:\jarvis\OpenJarvis`. Confirm `git status` shows the branch up to date. The untracked `docs/*.md` drafts and the modified `frontend/src-tauri/Cargo.toml` belong to Rob, so leave them alone (constitution VIII).
-- [ ] T002 Add a `wake` extra to `pyproject.toml` with `openwakeword==0.6.0`, `onnxruntime` and `sounddevice`. Run `uv lock` with a 10-minute timeout, then pin the resolved onnxruntime and sounddevice versions exactly in `pyproject.toml`.
+- [X] T001 Fetch, then fast-forward `main`: `git fetch origin`, then `git pull --ff-only` in `E:\jarvis\OpenJarvis`. Confirm `git status` shows the branch up to date. The untracked `docs/*.md` drafts and the modified `frontend/src-tauri/Cargo.toml` belong to Rob, so leave them alone (constitution VIII).
+- [X] T002 Add a `wake` extra to `pyproject.toml` with `openwakeword==0.6.0`, `onnxruntime` and `sounddevice`. Run `uv lock` with a 10-minute timeout, then pin the resolved onnxruntime and sounddevice versions exactly in `pyproject.toml`.
   - Check that onnxruntime resolves a `cp313` `win_amd64` wheel, as research R10 assumes. If it doesn't, stop and record the fallback (run the sidecar under a uv-managed Python 3.12) in `specs/001-jarvis-mission-control/research.md` before continuing.
-- [ ] T003 Install with `uv sync --inexact --extra desktop --extra inference-cloud --extra wake --extra dev` (20-minute timeout). Then run `.venv/Scripts/python.exe -c "import kokoro, faster_whisper, openwakeword, onnxruntime, sounddevice"` and confirm it exits 0.
-- [ ] T004 [P] Write the read-only schema check `scripts/mission_control_schema_check.py`. It reads `NOTION_TOKEN` from the environment or the user registry, through `openjarvis.server.act_jobs.user_env_value`.
+- [X] T003 Install with `uv sync --inexact --extra desktop --extra inference-cloud --extra wake --extra dev` (20-minute timeout). Then run `.venv/Scripts/python.exe -c "import kokoro, faster_whisper, openwakeword, onnxruntime, sounddevice"` and confirm it exits 0.
+- [X] T004 [P] Write the read-only schema check `scripts/mission_control_schema_check.py`. It reads `NOTION_TOKEN` from the environment or the user registry, through `openjarvis.server.act_jobs.user_env_value`.
   - It sends `GET https://api.notion.com/v1/data_sources/{id}` with `Notion-Version: 2026-12-01` for both data source IDs in `specs/001-jarvis-mission-control/data-model.md`.
   - It prints each property's name, type and options, and exits 1 on any difference from data-model.md.
   - It never prints the token.
   - Run it. If `NOTION_TOKEN` isn't set, record that in the task's commit message, carry on (every Notion call in the tests is faked), and remind Rob in the final report.
-- [ ] T005 [P] Check which host API sounddevice uses on Windows: run `.venv/Scripts/python.exe -c "import sounddevice as sd; print(sd.query_hostapis()); print(sd.query_devices())"`. Record which device is the WASAPI default input in `specs/001-jarvis-mission-control/research.md`, under R11.
+- [X] T005 [P] Check which host API sounddevice uses on Windows: run `.venv/Scripts/python.exe -c "import sounddevice as sd; print(sd.query_hostapis()); print(sd.query_devices())"`. Record which device is the WASAPI default input in `specs/001-jarvis-mission-control/research.md`, under R11.
 
 **Checkpoint**: the dependencies are installed and imported, the Notion schema is confirmed (or the token is noted as missing), and the WASAPI device is known.
 
@@ -56,35 +56,35 @@
 
 **Purpose**: the shared HUD tool registry, the HUD settings and latency routes, and the latency log. All three stories depend on these.
 
-- [ ] T006 Write the failing vitest suite `frontend/src/hud/tools.test.ts`. It loads `frontend/public/jarvis-tools.js` into the jsdom window and covers:
+- [X] T006 Write the failing vitest suite `frontend/src/hud/tools.test.ts`. It loads `frontend/public/jarvis-tools.js` into the jsdom window and covers:
   - `register()` rejects duplicate names;
   - `declarations()` returns the OpenAI-shaped tools;
   - `collector()` joins split argument deltas across chunks and indexes, and drops unregistered names;
   - `route(transcript, projectNames)` returns `'mc'` for "what's waiting on me", "move Quizly to Live", "answer the PQCExpose one" and "what's the state of Omnis-QR" (with `projectNames` including omnis-qr), and returns `'chat'` for "what's the time" and "turn the office lights blue".
 
   Run `cd frontend; npx vitest run src/hud/tools.test.ts` and confirm it fails.
-- [ ] T007 Implement `frontend/public/jarvis-tools.js` as a browser IIFE exposing `window.JarvisTools = { register, declarations, collector, route, get }`, per `contracts/hud-tools.md`. Make T006 pass.
-- [ ] T008 Refactor `frontend/public/jarvis-lights.js` to register `control_lights` through `JarvisTools.register({name, tool, kind:'write', confirm:()=>null, run})`. `run` must resolve to `{ok, message}`. Keep `window.JarvisLights = {TOOL, run, collector}` as an alias. Add the lights cases to `frontend/src/hud/tools.test.ts`, then run vitest.
-- [ ] T009 Write the failing `tests/server/test_hud_routes.py` for the new `src/openjarvis/server/hud_routes.py`:
+- [X] T007 Implement `frontend/public/jarvis-tools.js` as a browser IIFE exposing `window.JarvisTools = { register, declarations, collector, route, get }`, per `contracts/hud-tools.md`. Make T006 pass.
+- [X] T008 Refactor `frontend/public/jarvis-lights.js` to register `control_lights` through `JarvisTools.register({name, tool, kind:'write', confirm:()=>null, run})`. `run` must resolve to `{ok, message}`. Keep `window.JarvisLights = {TOOL, run, collector}` as an alias. Add the lights cases to `frontend/src/hud/tools.test.ts`, then run vitest.
+- [X] T009 Write the failing `tests/server/test_hud_routes.py` for the new `src/openjarvis/server/hud_routes.py`:
   - `POST /v1/hud/latency` appends one JSON line to the log file and returns 204, with the log path monkeypatched to `tmp_path`;
   - it rejects a foreign Origin with 403;
   - `GET /v1/hud/settings` returns `tool_model`, which defaults to `claude-haiku-4-5` and is overridden by `JARVIS_TOOL_MODEL`;
   - it returns `cloud_models`, from a monkeypatched engine model list;
   - it returns `project_names`, from `app.state.project_names_provider` if set, otherwise `[]`, never an error.
-- [ ] T010 Implement `src/openjarvis/server/hud_routes.py`: an `APIRouter` with `/v1/hud/latency` and `/v1/hud/settings`, using `require_local_client` from `src/openjarvis/server/act_routes.py`.
+- [X] T010 Implement `src/openjarvis/server/hud_routes.py`: an `APIRouter` with `/v1/hud/latency` and `/v1/hud/settings`, using `require_local_client` from `src/openjarvis/server/act_routes.py`.
   - The log file is `%LOCALAPPDATA%\jarvis-hud\logs\latency.jsonl` (`LATENCY_LOG` module constant).
   - `tool_model` comes from `os.environ`, then `user_env_value("JARVIS_TOOL_MODEL")`, then the default.
   - `cloud_models` is the list of `claude-*` models the cloud engine reports as available.
 
   Make T009 pass.
-- [ ] T011 Register `hud_routes.router` in `src/openjarvis/server/app.py`, next to `lights_router` at line 320. Run `uv run --extra dev pytest tests/server/test_hud_routes.py tests/server/test_lights.py -q`.
-- [ ] T012 In `frontend/public/jarvis-hud.html`, load `jarvis-tools.js` before `jarvis-lights.js`. Change `ask()` (around line 591) to:
+- [X] T011 Register `hud_routes.router` in `src/openjarvis/server/app.py`, next to `lights_router` at line 320. Run `uv run --extra dev pytest tests/server/test_hud_routes.py tests/server/test_lights.py -q`.
+- [X] T012 In `frontend/public/jarvis-hud.html`, load `jarvis-tools.js` before `jarvis-lights.js`. Change `ask()` (around line 591) to:
   - use `JarvisTools.collector()` in place of `L.collector()`;
   - dispatch every collected **write** call through `JarvisTools.get(name).run(API, args, {utterance:text})`, speaking `message`;
   - post latency marks (`transcript_to_first_byte`, `http_ms`, `transcript_to_first_audio`) to `/v1/hud/latency` once the first audio plays.
 
   Lights must behave exactly as before. Check by hand by voice: "turn the office lights blue", then "off".
-- [ ] T013 Replace the hardcoded `CLOUD_MODELS` at `frontend/public/jarvis-hud.html:943` with `cloud_models` from `GET /v1/hud/settings`, falling back to the current list when the request fails. Store `TOOL_MODEL` from `tool_model`.
+- [X] T013 Replace the hardcoded `CLOUD_MODELS` at `frontend/public/jarvis-hud.html:943` with `cloud_models` from `GET /v1/hud/settings`, falling back to the current list when the request fails. Store `TOOL_MODEL` from `tool_model`.
 
 **Checkpoint**: lights work through the registry, latency rows appear in `latency.jsonl`, and settings are served. Spawn lanes A, B and C now, together.
 

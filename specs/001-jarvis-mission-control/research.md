@@ -143,7 +143,7 @@ This doesn't change the design: the tool model is a separate setting (R4) either
 - **Model location**: models download to `%LOCALAPPDATA%\jarvis-hud\models`, never the repo or the package directory. The sidecar runs `--download` on first start if they're missing.
 - **Detection**: `vad_threshold=0.5` cuts false wakes in silence, and `debounce_time` equals the cooldown (2 s).
 
-**(assumed)** onnxruntime has a cp313 wheel for Windows. The lock step in Setup checks this, and if it fails, the sidecar runs under a uv-managed Python 3.12.
+**(checked 2026-12-02, T002)** onnxruntime 1.24.2 ships a `cp313-win_amd64` wheel, and `import openwakeword, onnxruntime` works in the project venv.
 
 **Alternatives considered**:
 - **Porcupine.** Better accuracy, but it needs an access key and its free tier has a licence of its own. Rejected for now.
@@ -154,6 +154,8 @@ This doesn't change the design: the tool model is a separate setting (R4) either
 **(checked)** sounddevice's `WasapiSettings(exclusive=False)` is shared mode, and exclusive mode bypasses the mixer.
 
 **(assumed)** In shared mode Chrome can open the same mic at the same time. The docs don't say so outright, and MME's behaviour is unknown.
+
+**(checked 2026-12-02, T005)** sounddevice's default host API on this PC is MME. The WASAPI default input is device 24, `Microphone (Logi C270 HD WebCam)`, at 48 kHz native. So `auto_convert=True` is needed for a 16 kHz stream, and the sidecar must pick the WASAPI device explicitly rather than take sounddevice's default.
 
 **Decision**:
 - The sidecar picks the input device explicitly on the **WASAPI** host API, by name substring from settings, or the WASAPI default input. It opens it with `WasapiSettings(exclusive=False, auto_convert=True)` at 16 kHz mono.
