@@ -71,6 +71,10 @@ def runner_env() -> Dict[str, str]:
             value = user_env_value(name)
             if value:
                 env[name] = value
+    if not env.get("JARVIS_SOUL_PATH"):
+        from openjarvis.server import persona
+
+        env["JARVIS_SOUL_PATH"] = str(persona.soul_path())
     return env
 
 

@@ -91,6 +91,15 @@ async def hud_settings(request: Request) -> dict:
     return {"tool_model": tool_model(), "cloud_models": cloud, "project_names": names}
 
 
+@router.get("/v1/persona")
+async def get_persona(request: Request) -> dict:
+    require_local_client(request, body=False)
+    from openjarvis.server import persona
+
+    text, source, path = await run_in_threadpool(persona.load_persona)
+    return {"text": text, "source": source, "path": str(path)}
+
+
 @router.post("/v1/hud/latency", status_code=204)
 async def hud_latency(record: LatencyRecord, request: Request) -> Response:
     require_local_client(request, body=True)

@@ -26,7 +26,12 @@ def _load_persona(persona_name: str) -> str:
     ]
     for p in search_paths:
         if p.exists():
-            return p.read_text(encoding="utf-8")
+            text = p.read_text(encoding="utf-8")
+            if "{{voice}}" in text:
+                from openjarvis.server.persona import load_persona
+
+                text = text.replace("{{voice}}", load_persona()[0].strip())
+            return text
     return ""
 
 
