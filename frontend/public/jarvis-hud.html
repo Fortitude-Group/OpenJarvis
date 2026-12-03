@@ -485,7 +485,7 @@ function afterReply(){
 // STREAMING STT: the recording is transcribed WHILE you talk (live captions),
 // and again the instant you go quiet. By the time the pause is confirmed the
 // final text is already back, so the reply starts with no transcription wait.
-const SILENCE_MS=650;           // pause that ends your turn
+const SILENCE_MS=850;           // pause that ends your turn (650 cut "close... ask 2" to "close")
 let flushWaiters=[], pre=null, liveBusy=false, lastLive=0;
 
 function flushAudio(){          // force out the latest slice, resolve with chunk count
