@@ -30,7 +30,26 @@
     try { return JSON.parse(raw || '{}'); } catch { return {}; }
   }
 
-  async function call(api, rawArgs) {
+  // A misheard word must not switch the house off: "Close." (with "ask 2"
+  // lost to a pause) once turned every light off. When the HUD passes what
+  // Rob said, the lights only change if he said something about lights.
+  const LIGHT_WORDS = new RegExp(
+    String.raw`\b(lights?|lamps?|led|govee|bright\w*|dim\w*|dark\w*|glow|colou?rs?|warm\w*|cool\w*|` +
+      String.raw`kelvin|percent|office|roof|pc|tv|red|blue|green|purple|pink|orange|yellow|white|cyan)\b`,
+    'i',
+  );
+  const heardLights = (utterance) => LIGHT_WORDS.test(String(utterance || ''));
+
+  async function call(api, rawArgs, ctx) {
+    if (ctx && typeof ctx.utterance === 'string' && !heardLights(ctx.utterance)) {
+      const said = ctx.utterance.trim().replace(/[.!?]+$/, '').slice(0, 60);
+      return {
+        ok: false,
+        message: said
+          ? `I only caught "${said}", sir, so I've left the lights alone. Say that again?`
+          : "I didn't catch that, sir, so I've left the lights alone.",
+      };
+    }
     const a = parseArgs(rawArgs);
     const body = {
       light: String(a.light || ''),
@@ -89,5 +108,5 @@
   }
 
   // Kept for one release so older pages still work.
-  window.JarvisLights = { TOOL, run, collector };
+  window.JarvisLights = { TOOL, run, collector, heardLights };
 })();

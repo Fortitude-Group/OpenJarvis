@@ -97,6 +97,22 @@ describe('JarvisTools.route', () => {
 describe('control_lights through the registry', () => {
   const load = (fetchImpl: any) => loadHud(['jarvis-tools.js', 'jarvis-lights.js'], { fetch: fetchImpl });
 
+  it('leaves the lights alone when Rob said nothing about lights', async () => {
+    const fetch = vi.fn(async () => ({ ok: true, json: async () => ({ message: 'All the lights are off, sir.' }) }));
+    const w = await load(fetch);
+    const t = w.JarvisTools.get('control_lights');
+    const out = await t.run('http://api', '{"light":"all","action":"off"}', { utterance: 'Close.' });
+    expect(out.ok).toBe(false);
+    expect(out.message).toContain('"Close"');
+    expect(fetch).not.toHaveBeenCalled();
+    for (const said of ['turn the office lights off', 'dim the pc to 20 percent', 'make it warm white', 'TV off']) {
+      expect(w.JarvisLights.heardLights(said)).toBe(true);
+    }
+    for (const said of ['Close.', 'close ask 2', 'what time is it']) {
+      expect(w.JarvisLights.heardLights(said)).toBe(false);
+    }
+  });
+
   it('registers as a write and posts to /v1/lights', async () => {
     const fetch = vi.fn(async () => ({ ok: true, json: async () => ({ message: 'Office roof lights are off, sir.' }) }));
     const w = load(fetch);
